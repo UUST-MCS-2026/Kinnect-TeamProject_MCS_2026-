@@ -1,0 +1,14 @@
+{
+  "name": "kinnect",
+  "productName": "Kinnect",
+  "version": "0.1.0",
+  "description": "Kinnect — совместный просмотр фильмов и сериалов",
+  "main": "desktop/main.js",
+  "scripts": {
+    "start": "electron ."
+  },
+  "lozhaUrl": "https://kinnect-tv.web.app/",
+  "devDependencies": {
+    "electron": "31.7.7"
+  }
+}

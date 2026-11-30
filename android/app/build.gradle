@@ -1,0 +1,36 @@
+plugins {
+    id "com.android.application"
+}
+
+android {
+    namespace "ru.lozha.app"
+    compileSdk 35
+
+    defaultConfig {
+        // Идентификатор приложения в магазинах: уникальный, после публикации не меняется
+        applicationId "ru.lozha.app"
+        minSdk 24          // Android 7.0 и новее
+        targetSdk 35
+        versionCode 1
+        versionName "0.1.0"
+        // Адрес сайта Kinnect, который показывает приложение (можно подменить переменной окружения LOZHA_URL)
+        resValue "string", "app_url", (System.getenv("LOZHA_URL") ?: "https://kinnect-tv.web.app/")
+    }
+
+    buildTypes {
+        // отладочная сборка ставится рядом с настоящей: своё имя в списке приложений
+        debug {
+            applicationIdSuffix ".dev"
+            resValue "string", "app_name", "Kinnect тест"
+        }
+        release {
+            resValue "string", "app_name", "Kinnect"
+            minifyEnabled false
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
