@@ -1,0 +1,37 @@
+rules_version = '2';
+// Правила доступа к базе Kinnect.
+// Читать и писать могут только вошедшие пользователи с ПОДТВЕРЖДЁННОЙ почтой.
+// День 3: только профили. Друзья, лобби и чат добавятся в следующие дни.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() { return request.auth != null; }
+    function verified() { return signedIn() && request.auth.token.email_verified == true; }
+    function me() { return request.auth.uid; }
+    function str(v, maxLen) { return v is string && v.size() <= maxLen; }
+
+    // ---------- профили ----------
+    match /users/{uid} {
+      // фото — маленькая картинка (до ~60 КБ), хранится прямо в профиле
+      function validPhoto(d) {
+        return !('photo' in d) || d.photo == ''
+          || (str(d.photo, 60000) && d.photo.matches('data:image/(jpeg|webp);base64,[A-Za-z0-9+/=]+'));
+      }
+      function validProfile(d) {
+        return d.keys().hasOnly(['nick', 'nickLower', 'emoji', 'color', 'photo', 'code', 'createdAt'])
+          && str(d.nick, 32) && d.nick.size() >= 2 && d.nickLower == d.nick.lower()
+          && str(d.emoji, 8) && str(d.color, 9) && str(d.code, 8) && validPhoto(d);
+      }
+      allow read: if verified();                       // профили видны всем вошедшим — для поиска друзей
+      allow create: if verified() && uid == me() && validProfile(request.resource.data);
+      allow update: if verified() && uid == me() && validProfile(request.resource.data)
+        && request.resource.data.code == resource.data.code;   // код друга менять нельзя
+      allow delete: if signedIn() && uid == me();      // удалить аккаунт можно и без подтверждённой почты
+    }
+
+    // всё остальное закрыто
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
