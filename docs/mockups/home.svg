@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="360" height="720" viewBox="0 0 360 720" font-family="Manrope, Segoe UI, Arial, sans-serif"><rect width="360" height="720" rx="24" fill="#F7EEEC"/>
+<text x="20" y="48" font-size="22" font-weight="700" fill="#031F27">Kinnect</text><circle cx="330" cy="40" r="18" fill="#FF2401"/><text x="330" y="46" font-size="16" text-anchor="middle">🦊</text>
+<text x="20" y="96" font-size="16" font-weight="700" fill="#031F27">Продолжить просмотр</text>
+<rect x="20" y="108" width="200" height="96" rx="16" fill="#061217"/><rect x="20" y="196" width="130" height="4" fill="#FF2401"/><text x="32" y="186" font-size="12" fill="#EEF2F0">Сериал · 3 серия</text>
+<rect x="230" y="108" width="110" height="96" rx="16" fill="#061217" opacity=".6"/>
+<text x="20" y="244" font-size="16" font-weight="700" fill="#031F27">Мои лобби</text>
+<rect x="20" y="256" width="320" height="72" rx="16" fill="#fff"/><text x="36" y="286" font-size="15" font-weight="600" fill="#031F27">Киновечер</text><text x="36" y="308" font-size="12" fill="#5E7176">3 участника · идёт видео</text><circle cx="316" cy="292" r="6" fill="#159C62"/>
+<rect x="20" y="338" width="320" height="72" rx="16" fill="#fff"/><text x="36" y="368" font-size="15" font-weight="600" fill="#031F27">Пятница</text><text x="36" y="390" font-size="12" fill="#5E7176">2 участника · закрытое</text>
+<text x="20" y="448" font-size="16" font-weight="700" fill="#031F27">Друзья в сети</text>
+<circle cx="44" cy="488" r="22" fill="#FFB020"/><circle cx="100" cy="488" r="22" fill="#159C62"/><circle cx="156" cy="488" r="22" fill="#28434B"/>
+<rect x="20" y="580" width="320" height="52" rx="26" fill="#FF2401"/><text x="180" y="612" font-size="16" font-weight="700" fill="#fff" text-anchor="middle">+ Создать лобби</text>
+<rect x="0" y="656" width="360" height="64" fill="#fff"/><text x="60" y="694" font-size="12" text-anchor="middle" fill="#FF2401">Главная</text><text x="180" y="694" font-size="12" text-anchor="middle" fill="#5E7176">Друзья</text><text x="300" y="694" font-size="12" text-anchor="middle" fill="#5E7176">Профиль</text>
+</svg>

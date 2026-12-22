@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="360" height="720" viewBox="0 0 360 720" font-family="Manrope, Segoe UI, Arial, sans-serif"><rect width="360" height="720" rx="24" fill="#F7EEEC"/>
+<text x="20" y="48" font-size="22" font-weight="700" fill="#031F27">Друзья</text>
+<rect x="20" y="68" width="320" height="44" rx="12" fill="#fff"/><text x="36" y="96" font-size="14" fill="#5E7176">🔍 Ник или код друга</text>
+<text x="20" y="150" font-size="14" font-weight="700" fill="#031F27">Заявки · 1</text>
+<rect x="20" y="162" width="320" height="64" rx="16" fill="#fff"/><circle cx="52" cy="194" r="18" fill="#FFB020"/><text x="80" y="199" font-size="14" fill="#031F27">Маша</text>
+<rect x="196" y="178" width="76" height="32" rx="16" fill="#FF2401"/><text x="234" y="199" font-size="12" fill="#fff" text-anchor="middle">Принять</text><text x="312" y="200" font-size="18" fill="#5E7176" text-anchor="middle">✕</text>
+<text x="20" y="266" font-size="14" font-weight="700" fill="#031F27">Мои друзья · 3</text>
+<rect x="20" y="278" width="320" height="64" rx="16" fill="#fff"/><circle cx="52" cy="310" r="18" fill="#159C62"/><text x="80" y="306" font-size="14" fill="#031F27">Аня</text><text x="80" y="324" font-size="12" fill="#159C62">в сети · смотрит «Киновечер»</text>
+<rect x="20" y="350" width="320" height="64" rx="16" fill="#fff"/><circle cx="52" cy="382" r="18" fill="#28434B"/><text x="80" y="378" font-size="14" fill="#031F27">Макс</text><text x="80" y="396" font-size="12" fill="#5E7176">был вчера</text>
+<rect x="20" y="440" width="320" height="56" rx="16" fill="#FF2401" opacity=".12"/><text x="36" y="474" font-size="13" fill="#031F27">Мой код: <tspan font-weight="700">K7Q-29F</tspan> — поделитесь с другом</text>
+<rect x="0" y="656" width="360" height="64" fill="#fff"/><text x="60" y="694" font-size="12" text-anchor="middle" fill="#5E7176">Главная</text><text x="180" y="694" font-size="12" text-anchor="middle" fill="#FF2401">Друзья</text><text x="300" y="694" font-size="12" text-anchor="middle" fill="#5E7176">Профиль</text>
+</svg>

@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="700" viewBox="0 0 1200 700" font-family="Manrope, Segoe UI, Arial, sans-serif">
+<rect width="1200" height="700" fill="#F7EEEC"/>
+<rect width="1200" height="64" fill="#fff"/><text x="24" y="40" font-size="20" font-weight="700" fill="#031F27">← Киновечер</text><text x="1170" y="40" font-size="22" text-anchor="end" fill="#031F27">⋯</text>
+<rect x="24" y="84" width="820" height="592" rx="22" fill="#061217"/><polygon points="410,350 410,410 462,380" fill="#EEF2F0"/>
+<rect x="44" y="632" width="780" height="4" rx="2" fill="#28434B"/><rect x="44" y="632" width="300" height="4" rx="2" fill="#FF2401"/>
+<text x="434" y="660" font-size="12" fill="#97A8AD" text-anchor="middle">штатное управление плеера</text>
+<rect x="864" y="84" width="312" height="592" rx="22" fill="#fff"/><text x="884" y="118" font-size="16" font-weight="700" fill="#031F27">Чат</text><text x="1156" y="118" font-size="12" fill="#5E7176" text-anchor="end">C — скрыть</text>
+<circle cx="900" cy="160" r="14" fill="#159C62"/><text x="922" y="156" font-size="13" font-weight="700" fill="#031F27">Аня</text><text x="922" y="174" font-size="13" fill="#031F27">смотрите, что будет</text>
+<rect x="922" y="182" width="52" height="22" rx="11" fill="#FF2401" opacity=".12"/><text x="948" y="198" font-size="12" text-anchor="middle" fill="#FF2401">12:34</text>
+<circle cx="900" cy="240" r="14" fill="#28434B"/><text x="922" y="236" font-size="13" font-weight="700" fill="#031F27">Макс</text><text x="922" y="254" font-size="13" fill="#031F27">ахах 😂</text>
+<rect x="922" y="262" width="40" height="22" rx="11" fill="#F1E4E1"/><text x="942" y="278" font-size="12" text-anchor="middle">👍 2</text>
+<rect x="884" y="616" width="230" height="44" rx="22" fill="#F7EEEC"/><text x="902" y="643" font-size="13" fill="#5E7176">Сообщение…</text>
+<circle cx="1140" cy="638" r="22" fill="#FF2401"/><text x="1140" y="644" font-size="16" fill="#fff" text-anchor="middle">➤</text>
+</svg>
