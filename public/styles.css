@@ -1,0 +1,101 @@
+/* Kinnect — оформление. Цвета и шрифт — из docs/design.md */
+:root{
+  --brand:#FF2401; --navy:#031F27;
+  --bg:#F7EEEC; --bg-2:#F1E4E1; --surface:#fff;
+  --ink:#031F27; --muted:#5E7176; --line:rgba(3,31,39,.12);
+  --ok:#159C62; --bad:#D8341C;
+  --r-s:12px; --r-m:16px; --r-l:22px;
+  --shadow:0 18px 40px -12px rgba(3,31,39,.25),0 2px 8px rgba(3,31,39,.06);
+  --font:"Manrope","Segoe UI",system-ui,-apple-system,"Roboto",sans-serif;
+}
+@media (prefers-color-scheme: dark){
+  :root{ --bg:#0B171C; --bg-2:#0F1F25; --surface:#122329; --ink:#EEF2F0; --muted:#97A8AD; --line:rgba(255,255,255,.12); }
+}
+*{box-sizing:border-box}
+html,body{margin:0;min-height:100%;background:var(--bg);color:var(--ink);font:15px/1.5 var(--font)}
+h1,h2{margin:0;letter-spacing:-.02em;line-height:1.2}
+h1{font-size:26px} h2{font-size:20px}
+p{margin:0}
+.muted{color:var(--muted)}
+.hint{color:var(--muted);font-size:13px}
+.hint.good{color:var(--ok)} .hint.bad{color:var(--bad)}
+.err{color:var(--bad);font-size:14px;min-height:0}
+.err:empty{display:none}
+.splash{min-height:100vh;display:grid;place-items:center;font-weight:700;font-size:28px;color:var(--brand)}
+
+/* ---------- кнопки и поля ---------- */
+.btn{font:600 15px var(--font);border:0;border-radius:var(--r-s);padding:12px 18px;cursor:pointer;background:var(--bg-2);color:var(--ink);transition:transform .1s,opacity .2s}
+.btn:active{transform:scale(.98)}
+.btn:disabled{opacity:.5;cursor:default}
+.btn.primary{background:var(--brand);color:#fff}
+.btn.soft{background:var(--bg-2)}
+.btn.ghost{background:transparent}
+.btn.danger{background:rgba(216,52,28,.12);color:var(--bad)}
+.btn.block{width:100%}
+.link{background:none;border:0;padding:0;color:var(--brand);font:600 14px var(--font);cursor:pointer;justify-self:start}
+.field{display:grid;gap:6px}
+.label{font-weight:600;font-size:14px}
+.input{width:100%;font:15px var(--font);padding:12px 14px;border:1.5px solid var(--line);border-radius:var(--r-s);background:var(--surface);color:var(--ink)}
+.input:focus{outline:none;border-color:var(--brand)}
+.input-wrap{position:relative}
+.input-wrap .input{padding-right:44px}
+.eye{position:absolute;right:6px;top:50%;transform:translateY(-50%);border:0;background:none;cursor:pointer;font-size:18px;opacity:.6}
+.row-between{display:flex;justify-content:space-between;align-items:center}
+form{display:grid;gap:14px}
+.rules{list-style:none;margin:2px 0 0;padding:0;display:flex;flex-wrap:wrap;gap:6px 14px;font-size:13px;color:var(--muted)}
+.rules li::before{content:"○ "}
+.rules li.ok{color:var(--ok)}
+.rules li.ok::before{content:"✓ "}
+
+/* переключатель Вход / Регистрация */
+.seg{display:grid;grid-template-columns:1fr 1fr;background:var(--bg-2);border-radius:999px;padding:4px}
+.seg button{border:0;background:none;border-radius:999px;padding:9px;font:600 14px var(--font);color:var(--muted);cursor:pointer}
+.seg button[aria-pressed="true"]{background:var(--surface);color:var(--ink);box-shadow:0 1px 3px rgba(3,31,39,.12)}
+
+/* ---------- экран входа: слева описание, справа форма ---------- */
+.auth{min-height:100vh;display:grid;grid-template-columns:minmax(320px,1fr) minmax(360px,1fr)}
+.auth-art{background:linear-gradient(160deg,var(--brand),#B81A00 70%,var(--navy));color:#fff;padding:48px;display:flex;flex-direction:column;justify-content:space-between;gap:32px}
+.auth-art h1{font-size:38px;max-width:440px}
+.auth-art ul{margin:24px 0 0;padding:0;list-style:none;display:grid;gap:14px;max-width:440px}
+.auth-art li::before{content:"● ";opacity:.7}
+.auth-art .small{opacity:.75;font-size:13px}
+.brand{font-weight:700;font-size:24px;letter-spacing:-.02em}
+.brand.mobile{display:none;color:var(--brand)}
+.auth-side{display:grid;place-items:center;padding:32px 16px}
+
+/* ---------- карточка по центру (подтверждение, профиль) ---------- */
+.center{min-height:100vh;display:grid;place-items:center;padding:24px 16px}
+.card{width:min(440px,100%);background:var(--surface);border-radius:var(--r-l);box-shadow:var(--shadow);padding:32px 28px;display:grid;gap:16px;text-align:center;justify-items:center}
+.auth-side .card,.card.left{text-align:left;justify-items:stretch}
+.envelope{font-size:48px}
+.steps{text-align:left;margin:0;padding-left:20px;color:var(--muted);display:grid;gap:6px}
+.code{background:var(--bg-2);border-radius:999px;padding:8px 16px;font-size:14px}
+
+/* аватар */
+.ava{width:40px;height:40px;border-radius:50%;display:inline-grid;place-items:center;font-size:20px;object-fit:cover;flex:none}
+.ava.lg{width:88px;height:88px;font-size:44px}
+.preview{display:flex;align-items:center;gap:16px;background:var(--bg-2);border-radius:var(--r-m);padding:14px}
+.choices{display:flex;flex-wrap:wrap;gap:8px}
+.choice{width:42px;height:42px;border-radius:12px;border:2px solid transparent;background:var(--bg-2);font-size:22px;cursor:pointer}
+.choice[aria-pressed="true"]{border-color:var(--brand)}
+.choice.swatch{border-radius:50%}
+.choice.swatch[aria-pressed="true"]{box-shadow:0 0 0 3px var(--surface) inset}
+
+/* окно поверх экрана */
+.dlg{border:0;border-radius:var(--r-l);padding:24px;width:min(400px,calc(100% - 32px));background:var(--surface);color:var(--ink);display:grid;gap:14px;box-shadow:var(--shadow)}
+.dlg:not([open]){display:none}
+.dlg::backdrop{background:rgba(3,31,39,.5)}
+.dlg-actions{display:flex;justify-content:flex-end;gap:8px}
+
+/* всплывающее сообщение */
+.snack{position:fixed;left:50%;bottom:24px;transform:translate(-50%,20px);opacity:0;background:var(--navy);color:#fff;padding:12px 18px;border-radius:var(--r-s);font-size:14px;transition:.25s;z-index:10;max-width:calc(100% - 32px)}
+.snack.show{opacity:1;transform:translate(-50%,0)}
+.snack.ok{background:var(--ok)}
+
+/* ---------- телефон ---------- */
+@media (max-width: 760px){
+  .auth{grid-template-columns:1fr}
+  .auth-art{display:none}
+  .brand.mobile{display:block}
+  .card{padding:24px 18px;box-shadow:none;background:transparent}
+}
