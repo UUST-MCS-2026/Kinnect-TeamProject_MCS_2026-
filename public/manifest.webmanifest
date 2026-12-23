@@ -1,0 +1,19 @@
+{
+  "name": "Kinnect — смотрим вместе",
+  "short_name": "Kinnect",
+  "description": "Совместный просмотр фильмов и сериалов с друзьями: общая пауза, чат и прогресс просмотра.",
+  "lang": "ru",
+  "id": "/",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#FF2401",
+  "theme_color": "#FF2401",
+  "categories": ["entertainment", "social"],
+  "icons": [
+    { "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/icons/maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}
