@@ -1,0 +1,198 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Kinnect — презентация командного проекта</title>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;600;700;800&display=swap" rel="stylesheet">
+<style>
+  :root{--brand:#FF2401;--navy:#031F27;--bg:#F7EEEC;--surface:#fff;--ink:#031F27;--muted:#5E7176;--ok:#159C62}
+  *{box-sizing:border-box}
+  body{margin:0;font:17px/1.55 "Manrope","Segoe UI",system-ui,sans-serif;background:var(--navy);color:var(--ink);overflow:hidden}
+  .deck{width:100vw;height:100vh;position:relative}
+  .slide{position:absolute;inset:0;padding:56px 72px 84px;display:none;flex-direction:column;justify-content:center;gap:24px;background:var(--bg)}
+  .slide.active{display:flex}
+  .slide.dark{background:linear-gradient(135deg,#031F27 0%,#082E3A 55%,#7A1404 100%);color:#fff}
+  .slide.dark .muted,.slide.dark p{color:rgba(255,255,255,.82)}
+  .tag{display:inline-block;align-self:flex-start;background:rgba(255,36,1,.14);color:var(--brand);font-weight:700;font-size:13px;padding:6px 14px;border-radius:999px;letter-spacing:.03em;text-transform:uppercase}
+  .slide.dark .tag{background:rgba(255,255,255,.16);color:#fff}
+  h1{margin:0;font-size:clamp(34px,4.5vw,56px);line-height:1.1;letter-spacing:-.03em}
+  h2{margin:0;font-size:clamp(26px,3.2vw,40px);line-height:1.15;letter-spacing:-.025em}
+  p{margin:0;max-width:860px}
+  .cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:18px;margin-top:6px}
+  .card{background:var(--surface);border-radius:20px;padding:24px;box-shadow:0 12px 32px -12px rgba(3,31,39,.18);display:grid;gap:10px;align-content:start}
+  .slide.dark .card{background:rgba(255,255,255,.1);color:#fff;box-shadow:none;border:1px solid rgba(255,255,255,.16)}
+  .card h3{margin:0;font-size:19px}
+  .card p,.card li{font-size:15px;color:var(--muted)}
+  .slide.dark .card p,.slide.dark .card li{color:rgba(255,255,255,.84)}
+  ul{margin:0;padding-left:20px;display:grid;gap:8px}
+  .formula{font:700 20px ui-monospace,Consolas,monospace;background:var(--navy);color:#fff;padding:16px 22px;border-radius:14px;display:inline-block;align-self:flex-start}
+  .stat{font-size:38px;font-weight:800;color:var(--brand);line-height:1}
+  .slide.dark .stat{color:#FF6B52}
+  .nav{position:fixed;left:0;right:0;bottom:0;padding:14px 28px;display:flex;align-items:center;justify-content:space-between;background:rgba(3,31,39,.92);color:#fff;z-index:10}
+  .nav button{border:0;border-radius:10px;padding:8px 16px;background:rgba(255,255,255,.14);color:#fff;font:600 14px inherit;cursor:pointer}
+  .nav button:hover{background:var(--brand)}
+  .progress{height:4px;background:var(--brand);position:fixed;top:0;left:0;transition:width .25s;z-index:11}
+  @media (max-width:760px){.slide{padding:28px 22px 76px;overflow:auto}}
+</style>
+</head>
+<body>
+<div class="progress" id="prog"></div>
+<main class="deck" id="deck">
+
+  <section class="slide dark active">
+    <span class="tag">Командный проект · 2026</span>
+    <h1>Kinnect — смотрим фильмы и сериалы вместе</h1>
+    <p>Кроссплатформенный сервис для синхронного просмотра видео с друзьями на одной секунде — в браузере, на Android и на компьютере.</p>
+    <div class="cols">
+      <div class="card"><h3>@AmirSitdikov</h3><p>Серверная часть и безопасность: Firebase Auth, Firestore, правила доступа, Cloudflare Workers</p></div>
+      <div class="card"><h3>@Rooz1k</h3><p>Интерфейс и синхронизация: дизайн-система, плееры, алгоритм синхронизации, чат, полный экран</p></div>
+      <div class="card"><h3>@Slayyeer</h3><p>Платформы, тестирование и выпуск: Android, Electron, GitHub Actions, регрессия, релиз</p></div>
+    </div>
+  </section>
+
+  <section class="slide">
+    <span class="tag">Проблема и решение</span>
+    <h2>Почему смотреть фильмы на расстоянии неудобно?</h2>
+    <div class="cols">
+      <div class="card">
+        <h3>Проблема</h3>
+        <ul>
+          <li>Приходится считать «3, 2, 1 — пуск» в созвоне.</li>
+          <li>Любая пауза или подгрузка сбивает время у всех.</li>
+          <li>Аналоги требуют расширений или не поддерживают Rutube, VK Видео и локальные файлы.</li>
+        </ul>
+      </div>
+      <div class="card">
+        <h3>Решение Kinnect</h3>
+        <ul>
+          <li>Общее лобби с автоматической синхронизацией паузы, перемотки и скорости.</li>
+          <li>YouTube, Rutube, VK Видео, прямые ссылки, файлы и сторонние сайты.</li>
+          <li>Живой чат со стикерами, реакциями и кликабельными таймкодами (12:34).</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <section class="slide">
+    <span class="tag">Архитектура</span>
+    <h2>Один сайт — три платформы</h2>
+    <p class="muted">Весь интерфейс и логика синхронизации написаны один раз на HTML, CSS и ES-модулях без тяжёлых фреймворков. Нативные оболочки добавляют только то, чего нет в обычном браузере.</p>
+    <div class="cols">
+      <div class="card"><h3>🌐 Браузер (PWA)</h3><p>Firebase Hosting + Cloudflare Worker для встраивания сторонних сайтов.</p></div>
+      <div class="card"><h3>📱 Android (Java)</h3><p>Основной WebView + второй WebView для сайтов целиком, выбор файлов, полный экран.</p></div>
+      <div class="card"><h3>💻 Компьютер (Electron)</h3><p>Изолированный &lt;webview&gt; для сайтов, офлайн-экран, автосборка для Win/Mac/Linux.</p></div>
+    </div>
+  </section>
+
+  <section class="slide">
+    <span class="tag">База данных и безопасность</span>
+    <h2>Cloud Firestore и строгие правила доступа</h2>
+    <div class="cols">
+      <div class="card">
+        <h3>Структура коллекций</h3>
+        <ul>
+          <li><code>users/{uid}</code> + <code>progress/{key}</code></li>
+          <li><code>friendreqs/{uidA__uidB}</code> — 1 документ на пару</li>
+          <li><code>lobbies/{id}</code> + <code>messages</code> + <code>presence</code></li>
+        </ul>
+      </div>
+      <div class="card">
+        <h3>Защита в firestore.rules</h3>
+        <ul>
+          <li>Доступ только с подтверждённой почтой (<code>email_verified</code>).</li>
+          <li>Принять заявку в друзья может только получатель.</li>
+          <li>Реакции <code>r.&lt;uid&gt;</code>: участник меняет только свой ключ.</li>
+          <li>Полное каскадное удаление всех данных аккаунта.</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <section class="slide">
+    <span class="tag">Плееры и синхронизация</span>
+    <h2>Единый интерфейс плееров + серверное время</h2>
+    <div class="formula">expected(t) = state.pos + (serverNow() − state.at) × rate</div>
+    <div class="cols">
+      <div class="card"><h3>Паттерн «Адаптер»</h3><p>YouTube IFrame API, Rutube postMessage, VK JS API, &lt;video&gt; + hls.js и сайты приведены к общему классу <code>PlayerBase</code>.</p></div>
+      <div class="card"><h3>Калибровка часов (NTP)</h3><p>По подтверждённой сервером записи присутствия вычисляется <code>offset</code> без отдельного сервера времени.</p></div>
+      <div class="card"><h3>Экономия лимитов</h3><p>В базу пишется только событие (пуск/пауза/перемотка), а отставание &gt; 1.5 с корректируется локально.</p></div>
+    </div>
+  </section>
+
+  <section class="slide">
+    <span class="tag">Чат и эмоции</span>
+    <h2>Живое общение рядом с видео</h2>
+    <div class="cols">
+      <div class="card"><h3>Смайлы и 16 стикеров</h3><p>5 категорий эмодзи, запоминание недавних, крупные смайлы (1–3 шт.) и авторские кино-стикеры.</p></div>
+      <div class="card"><h3>Реакции, ответы, правка</h3><p>Быстрые реакции на сообщения, цитирование, упоминания <code>@Ник</code> и редактирование текста.</p></div>
+      <div class="card"><h3>Кликабельные таймкоды</h3><p>Время вида <code>12:34</code> в чате становится кнопкой — нажатие перематывает видео сразу у всех.</p></div>
+    </div>
+  </section>
+
+  <section class="slide">
+    <span class="tag">Сайты целиком</span>
+    <h2>Режим «только плеер» для любых сайтов</h2>
+    <p class="muted">Общее ядро <code>shared/site-core.js</code> находит главный <code>&lt;video&gt;</code> (даже во вложенных <code>&lt;iframe&gt;</code> и Shadow DOM), скрывает лишнюю страницу и синхронизирует управление.</p>
+    <div class="cols">
+      <div class="card"><h3>Cloudflare Workers</h3><p>Снимает <code>X-Frame-Options</code> / <code>CSP</code>, блокирует трекеры и кэширует статику для браузера.</p></div>
+      <div class="card"><h3>Android WebView</h3><p><code>addDocumentStartJavaScript</code> + выбор главного кадра по площади видео <code>area</code>.</p></div>
+      <div class="card"><h3>Electron &lt;webview&gt;</h3><p>Изолированный <code>site-preload.js</code> и маршрутизация команд через <code>webFrameMain</code>.</p></div>
+    </div>
+  </section>
+
+  <section class="slide">
+    <span class="tag">Доработка и UX</span>
+    <h2>Полный экран, клавиши и прогресс просмотра</h2>
+    <div class="cols">
+      <div class="card"><h3>⛶ Полный экран + тосты</h3><p>Чат открывается сбоку или сворачивается клавишей <code>C</code>; новые сообщения всплывают полупрозрачными тостами.</p></div>
+      <div class="card"><h3>⌨ Горячие клавиши</h3><p><code>Пробел/K</code>, <code>←/→</code> (±5/15 с), <code>J/L</code> (±10 с), <code>F</code>, <code>M</code>, <code>C</code>, <code>?</code> — работают в RU и EN раскладках.</p></div>
+      <div class="card"><h3>⏱ Продолжить просмотр</h3><p>Позиция сохраняется каждые 15 с в <code>users/{uid}/progress</code> и предлагается при возврате.</p></div>
+    </div>
+  </section>
+
+  <section class="slide">
+    <span class="tag">Качество и CI/CD</span>
+    <h2>Автосборка и два цикла тестирования</h2>
+    <div class="cols">
+      <div class="card"><div class="stat">3</div><h3>Платформы в CI</h3><p>GitHub Actions автоматически собирает Android APK и установщики Windows / macOS / Linux по тегу <code>v*</code>.</p></div>
+      <div class="card"><div class="stat">7 / 7</div><h3>Ошибок закрыто</h3><p>Дефекты <code>BUG-01..BUG-07</code> (день 7) полностью исправлены и подтверждены регрессией (день 9).</p></div>
+      <div class="card"><div class="stat">100%</div><h3>Готовность к релизу</h3><p>Подготовлены PWA, политика конфиденциальности и материалы для Google Play / RuStore.</p></div>
+    </div>
+  </section>
+
+  <section class="slide dark">
+    <span class="tag">Итог · Kinnect v1.0</span>
+    <h1>Спасибо за внимание!</h1>
+    <p>Все задачи 10-дневного плана выполнены. Готовы показать живую работу приложения и ответить на вопросы.</p>
+    <div class="cols">
+      <div class="card"><h3>Репозиторий</h3><p>github.com/UUST-MCS-2026/Kinnect-TeamProject_MCS_2026-</p></div>
+      <div class="card"><h3>Демонстрация</h3><p>Лобби · YouTube / Rutube / VK / файл · Синхронизация · Чат с таймкодами · Полный экран</p></div>
+    </div>
+  </section>
+
+</main>
+<footer class="nav">
+  <button type="button" id="prev">← Назад</button>
+  <span id="counter">1 / 10</span>
+  <button type="button" id="next">Вперёд →</button>
+</footer>
+<script>
+  const slides = [...document.querySelectorAll(".slide")];
+  let idx = 0;
+  function show(i){
+    idx = Math.max(0, Math.min(slides.length - 1, i));
+    slides.forEach((s, n) => s.classList.toggle("active", n === idx));
+    document.getElementById("counter").textContent = (idx + 1) + " / " + slides.length;
+    document.getElementById("prog").style.width = ((idx + 1) / slides.length * 100) + "%";
+  }
+  document.getElementById("prev").onclick = () => show(idx - 1);
+  document.getElementById("next").onclick = () => show(idx + 1);
+  document.addEventListener("keydown", e => {
+    if (e.key === "ArrowRight" || e.key === " ") show(idx + 1);
+    else if (e.key === "ArrowLeft") show(idx - 1);
+  });
+  show(0);
+</script>
+</body>
+</html>
