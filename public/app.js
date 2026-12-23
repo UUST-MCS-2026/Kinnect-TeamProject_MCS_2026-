@@ -1,11 +1,19 @@
 /*
- * Kinnect — интерфейс (день 7).
- * Добавлен чат лобби: сообщения в реальном времени, смайлы, 16 стикеров, реакции,
- * ответы на сообщения, правка, удаление, упоминания @Ник и кликабельные таймкоды (12:34).
+ * Kinnect — интерфейс (день 8).
+ * Добавлена поддержка режима «сайт целиком / только плеер»:
+ * - в диалоге «Что смотрим?» появилась галочка «Открыть сайт целиком в Kinnect» (включается сама для обычных сайтов);
+ * - Android открывает сайт в SitePlayer, Electron — в DesktopSitePlayer, браузер — в ProxySitePlayer (Cloudflare);
+ * - кнопка переключения «Только плеер / Вся страница» вызывает player.setFocus(on).
  */
 import { $, el, snack, copyText, plural, fmt, mb, rid, videoKey } from "./util.js";
 import * as B from "./backend.js";
-import { FilePlayer, YouTubePlayer, RutubePlayer, VKPlayer, parseLink, browserSupported, makeBrowser } from "./players.js";
+import { proxyBase } from "./proxy-config.js";
+import {
+  FilePlayer, YouTubePlayer, RutubePlayer, VKPlayer,
+  SitePlayer, DesktopSitePlayer, ProxySitePlayer,
+  nativeSiteSupported, desktopSiteSupported,
+  parseLink, browserSupported, makeBrowser,
+} from "./players.js";
 import {
   jumboCount, stickerEl, stickerText, buildPicker, showReactionPop, closeReactionPop,
   findMentions, splitMentions, linkifyTimecodes,
@@ -17,6 +25,8 @@ const RATES = [0.5, 0.75, 1, 1.25, 1.5, 2];
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 const DOMAIN_TYPOS = { "gmial.com": "gmail.com", "gmai.com": "gmail.com", "gamil.com": "gmail.com", "gmail.ru": "gmail.com",
   "yandx.ru": "yandex.ru", "yandex.ry": "yandex.ru", "mail.ry": "mail.ru", "mial.ru": "mail.ru" };
+const proxyReady = () => !!(proxyBase && /^https?:\/\//i.test(proxyBase));
+const canBrowse = () => browserSupported(proxyReady() ? proxyBase : "");
 
 const S = {
   user: null, profile: null, clientId: rid(8), view: "", tab: "lobbies",
@@ -26,7 +36,7 @@ const S = {
 };
 
 const L = {
-  mounted: false, player: null, srcKey: null, videoEl: null,
+  mounted: false, player: null, srcKey: null, videoEl: null, focusOnly: true,
   peers: [], messages: [], sideTab: "chat", unread: 0, lastMsgCount: 0,
   replyTo: null, editingMsg: null, pickerOpen: false,
   unsubs: [], presenceTimer: 0, driftTimer: 0, uiTimer: 0, browser: null,
@@ -39,19 +49,13 @@ document.addEventListener("visibilitychange", () => {
   if (S.view === "lobby" && S.lobbyId) { sendMyPresence(); if (!document.hidden) applyState(false); }
 });
 
-function stopRealtime(){
-  closeLobbyRuntime();
-  S.unsubs.forEach(f => f()); S.unsubs = [];
-  S.friendReqs = []; S.lobbies = [];
-}
+function stopRealtime(){ closeLobbyRuntime(); S.unsubs.forEach(f => f()); S.unsubs = []; S.friendReqs = []; S.lobbies = []; }
 
 async function onUser(u){
-  stopRealtime();
-  S.user = u;
+  stopRealtime(); S.user = u;
   if (!u) return renderAuth("login");
   if (!u.emailVerified) return renderVerify();
-  try { S.profile = await B.getProfile(u.uid, true); }
-  catch (e) { return renderError(B.errorText(e)); }
+  try { S.profile = await B.getProfile(u.uid, true); } catch (e) { return renderError(B.errorText(e)); }
   if (!S.profile) return renderOnboarding();
   S.profiles.set(u.uid, S.profile);
   startRealtime();
@@ -61,16 +65,8 @@ async function onUser(u){
 
 function startRealtime(){
   S.unsubs.push(
-    B.watchFriendReqs(async list => {
-      S.friendReqs = list;
-      await warmProfiles(list.flatMap(r => r.members || []));
-      if (S.view === "app") renderApp();
-    }),
-    B.watchLobbies(async list => {
-      S.lobbies = list;
-      await warmProfiles(list.flatMap(l => [l.host, ...(l.memberIds || [])]));
-      if (S.view === "app") renderApp();
-    }),
+    B.watchFriendReqs(async list => { S.friendReqs = list; await warmProfiles(list.flatMap(r => r.members || [])); if (S.view === "app") renderApp(); }),
+    B.watchLobbies(async list => { S.lobbies = list; await warmProfiles(list.flatMap(l => [l.host, ...(l.memberIds || [])])); if (S.view === "app") renderApp(); }),
   );
 }
 
@@ -93,11 +89,9 @@ function renderError(text){
     el("h1", { text: "Не получилось загрузить данные" }), el("p", { class: "muted", text }),
     el("button", { class: "btn primary block", onclick: () => onUser(S.user), text: "Попробовать ещё раз" }))));
 }
-
 function avatar(p, size = ""){
   const cls = "ava" + (size ? " " + size : "");
-  return p.photo
-    ? el("img", { class: cls, src: p.photo, alt: "" })
+  return p.photo ? el("img", { class: cls, src: p.photo, alt: "" })
     : el("span", { class: cls, style: "background:" + (p.color || "#5E7176"), text: p.emoji || "🎬" });
 }
 
@@ -117,19 +111,14 @@ function renderAuth(mode){
     el("button", { type: "button", "aria-pressed": String(mode === "login"), onclick: () => renderAuth("login"), text: "Вход" }),
     el("button", { type: "button", "aria-pressed": String(mode === "register"), onclick: () => renderAuth("register"), text: "Регистрация" }));
   const email = el("input", { class: "input", type: "email", placeholder: "you@example.com", autocomplete: "email" });
-  const typo = el("p", { class: "hint" });
-  const err = el("p", { class: "err", role: "alert" });
+  const typo = el("p", { class: "hint" }), err = el("p", { class: "err", role: "alert" });
   email.addEventListener("blur", () => {
-    const [u, d] = email.value.trim().split("@");
-    const fix = d && DOMAIN_TYPOS[d.toLowerCase()];
+    const [u, d] = email.value.trim().split("@"), fix = d && DOMAIN_TYPOS[d.toLowerCase()];
     typo.replaceChildren();
-    if (fix) typo.append("Возможно, вы имели в виду ", el("button", { type: "button", class: "link",
-      onclick: () => { email.value = u + "@" + fix; typo.replaceChildren(); }, text: u + "@" + fix }), "?");
+    if (fix) typo.append("Возможно, вы имели в виду ", el("button", { type: "button", class: "link", onclick: () => { email.value = u + "@" + fix; typo.replaceChildren(); }, text: u + "@" + fix }), "?");
   });
-
   if (mode === "reset") {
-    const info = el("p", { class: "hint" });
-    const btn = el("button", { class: "btn primary block", text: "Отправить ссылку" });
+    const info = el("p", { class: "hint" }), btn = el("button", { class: "btn primary block", text: "Отправить ссылку" });
     return paintAuth("Восстановление пароля", "Пришлём на почту ссылку для нового пароля.", null,
       el("form", { onsubmit: async e => {
         e.preventDefault(); err.textContent = ""; info.textContent = "";
@@ -138,21 +127,17 @@ function renderAuth(mode){
         try { await B.resetPassword(email.value.trim()); info.className = "hint good"; info.textContent = "Если аккаунт с этой почтой есть, мы отправили письмо. Проверьте «Спам»."; }
         catch (x) { err.textContent = x.message; }
         btn.disabled = false;
-      } }, field("Почта", email), typo, err, info, btn,
-        el("button", { type: "button", class: "link", onclick: () => renderAuth("login"), text: "← Вернуться ко входу" })), email);
+      } }, field("Почта", email), typo, err, info, btn, el("button", { type: "button", class: "link", onclick: () => renderAuth("login"), text: "← Вернуться ко входу" })), email);
   }
-
   const pw = pwField("Пароль", mode === "login" ? "current-password" : "new-password");
   const pw2 = mode === "register" ? pwField("Повторите пароль", "new-password") : null;
-  const rules = mode === "register" ? el("ul", { class: "rules" },
-    el("li", { text: "от 8 символов" }), el("li", { text: "есть буквы" }), el("li", { text: "есть цифры" })) : null;
+  const rules = mode === "register" ? el("ul", { class: "rules" }, el("li", { text: "от 8 символов" }), el("li", { text: "есть буквы" }), el("li", { text: "есть цифры" })) : null;
   const match = mode === "register" ? el("p", { class: "hint" }) : null;
   if (mode === "register") {
     const upd = () => {
       const c = pwChecks(pw.input.value);
       [c.len, c.letter, c.digit].forEach((ok, i) => rules.children[i].classList.toggle("ok", ok));
-      const b = pw2.input.value;
-      match.className = "hint" + (b ? (b === pw.input.value ? " good" : " bad") : "");
+      const b = pw2.input.value; match.className = "hint" + (b ? (b === pw.input.value ? " good" : " bad") : "");
       match.textContent = b ? (b === pw.input.value ? "✓ Пароли совпадают" : "Пароли не совпадают") : "";
     };
     pw.input.addEventListener("input", upd); pw2.input.addEventListener("input", upd);
@@ -160,74 +145,54 @@ function renderAuth(mode){
   const btn = el("button", { class: "btn primary block", text: mode === "login" ? "Войти" : "Создать аккаунт" });
   const form = el("form", { onsubmit: async e => {
     e.preventDefault(); err.textContent = "";
-    const mail = email.value.trim();
-    if (!EMAIL_RE.test(mail)) return (err.textContent = "Проверьте адрес почты.");
+    const mail = email.value.trim(); if (!EMAIL_RE.test(mail)) return (err.textContent = "Проверьте адрес почты.");
     if (mode === "register") {
       const c = pwChecks(pw.input.value);
       if (!(c.len && c.letter && c.digit)) return (err.textContent = "Пароль: не короче 8 символов, с буквами и цифрами.");
       if (pw.input.value !== pw2.input.value) return (err.textContent = "Пароли не совпадают.");
     } else if (!pw.input.value) return (err.textContent = "Введите пароль.");
     btn.disabled = true;
-    try { await (mode === "login" ? B.login : B.register)(mail, pw.input.value); }
-    catch (x) { err.textContent = x.message; btn.disabled = false; }
-  } },
-    field("Почта", email), typo, field("Пароль", pw.node), rules,
-    pw2 ? field("Повторите пароль", pw2.node) : null, match, err, btn,
+    try { await (mode === "login" ? B.login : B.register)(mail, pw.input.value); } catch (x) { err.textContent = x.message; btn.disabled = false; }
+  } }, field("Почта", email), typo, field("Пароль", pw.node), rules, pw2 ? field("Повторите пароль", pw2.node) : null, match, err, btn,
     mode === "login" ? el("button", { type: "button", class: "link", onclick: () => renderAuth("reset"), text: "Забыли пароль?" }) : null);
-
-  paintAuth(mode === "login" ? "С возвращением" : "Создать аккаунт",
-    mode === "login" ? "Войдите, чтобы присоединиться к просмотру." : "Пришлём письмо для подтверждения почты.", tabs, form, email);
+  paintAuth(mode === "login" ? "С возвращением" : "Создать аккаунт", mode === "login" ? "Войдите, чтобы присоединиться к просмотру." : "Пришлём письмо для подтверждения почты.", tabs, form, email);
 }
 
 function paintAuth(title, sub, tabs, form, focus){
   $("#app").replaceChildren(el("div", { class: "auth" },
-    el("section", { class: "auth-art" },
-      el("div", { class: "brand", text: "Kinnect" }),
-      el("div", null,
-        el("h1", { text: "Смотрите фильмы и сериалы вместе с друзьями" }),
+    el("section", { class: "auth-art" }, el("div", { class: "brand", text: "Kinnect" }),
+      el("div", null, el("h1", { text: "Смотрите фильмы и сериалы вместе с друзьями" }),
         el("ul", null,
           el("li", { text: "Общая пауза и перемотка — на одной секунде у всех" }),
-          el("li", { text: "YouTube, Rutube, VK Видео, ссылки и свои файлы" }),
-          el("li", { text: "Чат рядом с плеером, реакции и таймкоды" }))),
+          el("li", { text: "YouTube, Rutube, VK Видео, любые сайты и свои файлы" }),
+          el("li", { text: "Чат рядом с плеером, стикеры, реакции и таймкоды" }))),
       el("p", { class: "small", text: "Работает в браузере, на Android и на компьютере" })),
     el("main", { class: "auth-side" }, el("div", { class: "card" },
-      el("div", { class: "brand mobile", text: "Kinnect" }),
-      tabs, el("h2", { text: title }), el("p", { class: "muted", text: sub }), form))));
+      el("div", { class: "brand mobile", text: "Kinnect" }), tabs, el("h2", { text: title }), el("p", { class: "muted", text: sub }), form))));
   focus && focus.focus();
 }
 
 function renderVerify(){
   S.view = "verify";
-  const status = el("p", { class: "hint" });
-  const check = el("button", { class: "btn primary block", text: "Я подтвердил почту" });
-  const resend = el("button", { class: "btn soft block", text: "Отправить письмо ещё раз" });
+  const status = el("p", { class: "hint" }), check = el("button", { class: "btn primary block", text: "Я подтвердил почту" }), resend = el("button", { class: "btn soft block", text: "Отправить письмо ещё раз" });
   const tick = async silent => {
     check.disabled = true;
-    try {
-      const u = await B.refreshUser();
-      if (u && u.emailVerified) return onUser(u);
-      if (!silent) { status.className = "hint bad"; status.textContent = "Почта пока не подтверждена. Перейдите по ссылке из письма и нажмите снова."; }
-    } catch (x) { if (!silent) { status.className = "hint bad"; status.textContent = x.message; } }
+    try { const u = await B.refreshUser(); if (u && u.emailVerified) return onUser(u); if (!silent) { status.className = "hint bad"; status.textContent = "Почта пока не подтверждена."; } }
+    catch (x) { if (!silent) { status.className = "hint bad"; status.textContent = x.message; } }
     check.disabled = false;
   };
   check.addEventListener("click", () => tick(false));
   resend.addEventListener("click", async () => {
     resend.disabled = true;
-    try { await B.resendVerification(); snack("Письмо отправлено ещё раз", "ok"); }
-    catch (x) { status.className = "hint bad"; status.textContent = x.message; }
+    try { await B.resendVerification(); snack("Письмо отправлено ещё раз", "ok"); } catch (x) { status.className = "hint bad"; status.textContent = x.message; }
     let sec = 60;
-    const iv = setInterval(() => {
-      if (S.view !== "verify") return clearInterval(iv);
-      resend.textContent = --sec > 0 ? `Отправить ещё раз (${sec} с)` : "Отправить письмо ещё раз";
-      if (sec <= 0) { clearInterval(iv); resend.disabled = false; }
-    }, 1000);
+    const iv = setInterval(() => { if (S.view !== "verify") return clearInterval(iv); resend.textContent = --sec > 0 ? `Отправить ещё раз (${sec} с)` : "Отправить письмо ещё раз"; if (sec <= 0) { clearInterval(iv); resend.disabled = false; } }, 1000);
   });
   window.addEventListener("focus", () => { if (S.view === "verify") tick(true); });
   $("#app").replaceChildren(el("main", { class: "center" }, el("div", { class: "card" },
     el("div", { class: "envelope", text: "✉️" }), el("h1", { text: "Подтвердите почту" }),
     el("p", { class: "muted" }, "Мы отправили письмо на ", el("b", { text: S.user.email })),
-    el("ol", { class: "steps" }, el("li", { text: "Откройте почту (проверьте «Спам»)." }),
-      el("li", { text: "Нажмите на ссылку в письме." }), el("li", { text: "Вернитесь сюда и нажмите кнопку ниже." })),
+    el("ol", { class: "steps" }, el("li", { text: "Откройте почту (проверьте «Спам»)." }), el("li", { text: "Нажмите на ссылку в письме." }), el("li", { text: "Вернитесь сюда и нажмите кнопку ниже." })),
     status, check, resend, el("button", { class: "link", onclick: () => B.logout(), text: "Выйти и указать другую почту" }))));
 }
 
@@ -237,60 +202,40 @@ function pickers(st, onChange){
     em.replaceChildren(...EMOJI.map(e => el("button", { type: "button", class: "choice", "aria-pressed": String(st.emoji === e), onclick: () => { st.emoji = e; paint(); onChange(); }, text: e })));
     cl.replaceChildren(...COLORS.map(c => el("button", { type: "button", class: "choice swatch", style: "background:" + c, "aria-pressed": String(st.color === c), "aria-label": c, onclick: () => { st.color = c; paint(); onChange(); } })));
   };
-  paint();
-  return [field("Значок", em), field("Цвет", cl)];
+  paint(); return [field("Значок", em), field("Цвет", cl)];
 }
 
 function renderOnboarding(existing){
   S.view = "onboarding";
   const st = existing ? { ...existing } : { nick: "", emoji: EMOJI[0], color: COLORS[0], photo: "" };
-  const pv = el("div", { class: "preview" });
-  const nick = el("input", { class: "input", value: st.nick, maxlength: "32", placeholder: "Как вас звать в лобби?" });
-  const paintPv = () => pv.replaceChildren(avatar(st), el("div", null, el("b", { text: nick.value.trim() || "Ваше имя" }),
-    el("div", { class: "hint", text: "Так вы выглядите в списке друзей и чате" })));
+  const pv = el("div", { class: "preview" }), nick = el("input", { class: "input", value: st.nick, maxlength: "32", placeholder: "Как вас звать в лобби?" });
+  const paintPv = () => pv.replaceChildren(avatar(st), el("div", null, el("b", { text: nick.value.trim() || "Ваше имя" }), el("div", { class: "hint", text: "Так вы выглядите в списке друзей и чате" })));
   nick.addEventListener("input", paintPv); paintPv();
-  const err = el("p", { class: "err", role: "alert" });
-  const btn = el("button", { class: "btn primary block", text: existing ? "Сохранить" : "Готово" });
+  const err = el("p", { class: "err", role: "alert" }), btn = el("button", { class: "btn primary block", text: existing ? "Сохранить" : "Готово" });
   $("#app").replaceChildren(el("main", { class: "center" }, el("div", { class: "card left" },
     el("h1", { text: existing ? "Изменить профиль" : "Добро пожаловать в Kinnect" }), pv,
     el("form", { onsubmit: async e => {
-      e.preventDefault(); err.textContent = "";
-      const v = nick.value.trim();
-      if (v.length < 2) return (err.textContent = "Имя должно быть не короче 2 символов.");
+      e.preventDefault(); err.textContent = ""; const v = nick.value.trim(); if (v.length < 2) return (err.textContent = "Имя должно быть не короче 2 символов.");
       btn.disabled = true;
-      try {
-        await B.saveProfile({ ...st, nick: v }, !!existing);
-        S.profile = await B.getProfile(S.user.uid, true);
-        S.profiles.set(S.user.uid, S.profile);
-        if (existing) { snack("Профиль обновлён", "ok"); S.tab = "profile"; renderApp(); }
-        else onUser(S.user);
-      } catch (x) { err.textContent = x.message; btn.disabled = false; }
+      try { await B.saveProfile({ ...st, nick: v }, !!existing); S.profile = await B.getProfile(S.user.uid, true); S.profiles.set(S.user.uid, S.profile); if (existing) { snack("Профиль обновлён", "ok"); S.tab = "profile"; renderApp(); } else onUser(S.user); }
+      catch (x) { err.textContent = x.message; btn.disabled = false; }
     } }, field("Имя", nick), ...pickers(st, paintPv), err, btn),
     existing ? el("button", { class: "link", onclick: () => { S.tab = "profile"; renderApp(); }, text: "← Назад" }) : null)));
 }
 
 /* ================= главная оболочка ================= */
 function renderApp(){
-  closeLobbyRuntime();
-  S.view = "app";
+  closeLobbyRuntime(); S.view = "app";
   if (location.search.includes("lobby=")) history.replaceState(null, "", "/");
-
   const reqCount = incomingReqs().length;
   const invCount = S.lobbies.filter(l => !(l.memberIds || []).includes(S.user.uid) && (l.invitedIds || []).includes(S.user.uid)).length;
-  const navBtn = (id, label, icon, count) => el("button", {
-    type: "button", "aria-current": S.tab === id ? "page" : null, onclick: () => { S.tab = id; renderApp(); },
-  }, icon ? el("span", { text: icon }) : null, el("span", { text: label }), count ? el("span", { class: "badge", text: String(count) }) : null);
-
+  const navBtn = (id, label, icon, count) => el("button", { type: "button", "aria-current": S.tab === id ? "page" : null, onclick: () => { S.tab = id; renderApp(); } },
+    icon ? el("span", { text: icon }) : null, el("span", { text: label }), count ? el("span", { class: "badge", text: String(count) }) : null);
   const topbar = el("header", { class: "topbar" },
-    el("div", { class: "row" },
-      el("div", { class: "brand accent", text: "Kinnect" }),
-      el("nav", { class: "nav", "aria-label": "Разделы" },
-        navBtn("lobbies", "Лобби", "", invCount), navBtn("friends", "Друзья", "", reqCount), navBtn("profile", "Профиль", "", 0))),
+    el("div", { class: "row" }, el("div", { class: "brand accent", text: "Kinnect" }),
+      el("nav", { class: "nav" }, navBtn("lobbies", "Лобби", "", invCount), navBtn("friends", "Друзья", "", reqCount), navBtn("profile", "Профиль", "", 0))),
     el("button", { class: "btn primary sm", onclick: openCreateLobby, text: "+ Создать лобби" }));
-
-  const bottomNav = el("nav", { class: "bottom-nav", "aria-label": "Разделы" },
-    navBtn("lobbies", "Лобби", "🎬", invCount), navBtn("friends", "Друзья", "👥", reqCount), navBtn("profile", "Профиль", "👤", 0));
-
+  const bottomNav = el("nav", { class: "bottom-nav" }, navBtn("lobbies", "Лобби", "🎬", invCount), navBtn("friends", "Друзья", "👥", reqCount), navBtn("profile", "Профиль", "👤", 0));
   const body = S.tab === "lobbies" ? viewLobbies() : S.tab === "friends" ? viewFriends() : viewProfile();
   $("#app").replaceChildren(el("div", { class: "shell" }, topbar, el("main", { class: "page" }, body), bottomNav));
 }
@@ -300,40 +245,27 @@ function viewLobbies(){
   const invites = S.lobbies.filter(l => !l.memberIds.includes(me) && l.invitedIds.includes(me));
   const mine = S.lobbies.filter(l => l.memberIds.includes(me));
   const openFriends = S.lobbies.filter(l => !l.memberIds.includes(me) && !l.invitedIds.includes(me) && l.visibility === "open" && friendsSet.has(l.host));
-
   const sections = [];
-  if (invites.length) sections.push(el("section", { class: "section" },
-    el("div", { class: "section-head" }, el("h2", { text: `Приглашения (${invites.length})` })),
-    el("div", { class: "grid" }, invites.map(l => lobbyTile(l, "invite")))));
+  if (invites.length) sections.push(el("section", { class: "section" }, el("div", { class: "section-head" }, el("h2", { text: `Приглашения (${invites.length})` })), el("div", { class: "grid" }, invites.map(l => lobbyTile(l, "invite")))));
   sections.push(el("section", { class: "section" },
     el("div", { class: "section-head" }, el("h2", { text: "Мои лобби" }), el("button", { class: "btn soft sm", onclick: openCreateLobby, text: "+ Новое лобби" })),
     mine.length ? el("div", { class: "grid" }, mine.map(l => lobbyTile(l, "mine")))
-      : el("div", { class: "empty" }, el("h3", { text: "Пока нет лобби" }), el("p", { text: "Создайте комнату для совместного просмотра и пригласите друзей." }),
-          el("button", { class: "btn primary", onclick: openCreateLobby, text: "Создать лобби" }))));
-  if (openFriends.length) sections.push(el("section", { class: "section" },
-    el("div", { class: "section-head" }, el("h2", { text: "Открытые лобби друзей" })),
-    el("div", { class: "grid" }, openFriends.map(l => lobbyTile(l, "open")))));
+      : el("div", { class: "empty" }, el("h3", { text: "Пока нет лобби" }), el("p", { text: "Создайте комнату для совместного просмотра и пригласите друзей." }), el("button", { class: "btn primary", onclick: openCreateLobby, text: "Создать лобби" }))));
+  if (openFriends.length) sections.push(el("section", { class: "section" }, el("div", { class: "section-head" }, el("h2", { text: "Открытые лобби друзей" })), el("div", { class: "grid" }, openFriends.map(l => lobbyTile(l, "open")))));
   return sections;
 }
 
 function lobbyTile(l, mode){
-  const host = prof(l.host);
-  const members = (l.memberIds || []).slice(0, 5).map(id => avatar(prof(id), "sm"));
+  const host = prof(l.host), members = (l.memberIds || []).slice(0, 5).map(id => avatar(prof(id), "sm"));
   const live = l.state && l.state.playing && l.video;
   const badge = el("span", { class: "chip " + (live || l.visibility === "open" ? "open" : ""), text: live ? "▶ Идёт просмотр" : l.visibility === "open" ? "Открытое" : "Закрытое" });
   const nowWatching = l.video ? `Смотрят: ${l.video.title}${l.video.episode ? " · " + l.video.episode : ""}` : `Создатель: ${host.nick}`;
   let actions;
-  if (mode === "invite") {
-    actions = el("div", { class: "row-wrap" },
-      el("button", { class: "btn primary sm", onclick: async () => { try { await B.joinLobby(l.id); snack("Вы вошли в лобби", "ok"); openLobby(l.id); } catch (x) { snack(x.message); } }, text: "Войти" }),
-      el("button", { class: "btn soft sm", onclick: async () => { try { await B.declineInvite(l.id); snack("Приглашение отклонено"); } catch (x) { snack(x.message); } }, text: "Отклонить" }));
-  } else if (mode === "open") {
-    actions = el("button", { class: "btn primary sm", onclick: async () => { try { await B.joinLobby(l.id); snack("Вы вошли в лобби", "ok"); openLobby(l.id); } catch (x) { snack(x.message); } }, text: "Присоединиться" });
-  } else {
-    actions = el("div", { class: "row-wrap" },
-      el("button", { class: "btn primary sm", onclick: () => openLobby(l.id), text: "Открыть" }),
-      el("button", { class: "btn soft sm", onclick: () => openInviteModal(l), text: "Пригласить" }));
-  }
+  if (mode === "invite") actions = el("div", { class: "row-wrap" },
+    el("button", { class: "btn primary sm", onclick: async () => { try { await B.joinLobby(l.id); snack("Вы вошли в лобби", "ok"); openLobby(l.id); } catch (x) { snack(x.message); } }, text: "Войти" }),
+    el("button", { class: "btn soft sm", onclick: async () => { try { await B.declineInvite(l.id); snack("Приглашение отклонено"); } catch (x) { snack(x.message); } }, text: "Отклонить" }));
+  else if (mode === "open") actions = el("button", { class: "btn primary sm", onclick: async () => { try { await B.joinLobby(l.id); snack("Вы вошли в лобби", "ok"); openLobby(l.id); } catch (x) { snack(x.message); } }, text: "Присоединиться" });
+  else actions = el("div", { class: "row-wrap" }, el("button", { class: "btn primary sm", onclick: () => openLobby(l.id), text: "Открыть" }), el("button", { class: "btn soft sm", onclick: () => openInviteModal(l), text: "Пригласить" }));
   return el("article", { class: "tile" + (mode === "invite" ? " invite" : "") },
     el("div", { class: "row-between" }, el("h3", { text: l.name }), badge),
     el("p", { class: "hint", text: `${nowWatching} · ${plural(l.memberIds.length, "участник", "участника", "участников")}` }),
@@ -342,8 +274,7 @@ function lobbyTile(l, mode){
 
 function openCreateLobby(){
   const name = el("input", { class: "input", maxlength: "60", placeholder: "Например, Вечерний фильм" });
-  let visibility = "open";
-  const visSeg = el("div", { class: "seg" });
+  let visibility = "open"; const visSeg = el("div", { class: "seg" });
   const paintVis = () => visSeg.replaceChildren(
     el("button", { type: "button", "aria-pressed": String(visibility === "open"), onclick: () => { visibility = "open"; paintVis(); }, text: "Открытое" }),
     el("button", { type: "button", "aria-pressed": String(visibility === "private"), onclick: () => { visibility = "private"; paintVis(); }, text: "Закрытое" }));
@@ -354,9 +285,7 @@ function openCreateLobby(){
       const p = prof(id), cb = el("input", { type: "checkbox", onchange: () => cb.checked ? picked.add(id) : picked.delete(id) });
       return el("label", { class: "pick-row" }, el("span", { class: "row" }, avatar(p, "sm"), el("span", { text: p.nick })), cb);
     }))) : null;
-
-  modal("Создать лобби", [field("Название", name),
-    el("div", { class: "field" }, el("span", { class: "label", text: "Доступ" }), visSeg), friendsBox].filter(Boolean),
+  modal("Создать лобби", [field("Название", name), el("div", { class: "field" }, el("span", { class: "label", text: "Доступ" }), visSeg), friendsBox].filter(Boolean),
     "Создать", async () => {
       const v = name.value.trim(); if (!v) throw new Error("Введите название лобби.");
       const id = await B.createLobby({ name: v, visibility });
@@ -382,10 +311,7 @@ function openInviteModal(lobby){
 }
 
 /* ================= синхронизация ================= */
-function expected(st){
-  if (!st) return 0;
-  return Math.max(0, (st.pos || 0) + (st.playing && st.at ? (B.serverNow() - st.at) / 1000 * (st.rate || 1) : 0));
-}
+function expected(st){ return !st ? 0 : Math.max(0, (st.pos || 0) + (st.playing && st.at ? (B.serverNow() - st.at) / 1000 * (st.rate || 1) : 0)); }
 function showPill(text, btnText, onBtn){
   const pill = $("#pill"); if (!pill) return;
   pill.hidden = false;
@@ -407,9 +333,7 @@ function applyState(force = false){
     L.ignorePlay = true;
     Promise.resolve(p.play()).then(hidePill).catch(() => {
       L.ignorePlay = false;
-      showPill("Браузер заблокировал автозапуск видео.", "Смотреть вместе", () => {
-        L.ignorePlay = true; Promise.resolve(p.play()).catch(() => {}); applyState(true);
-      });
+      showPill("Браузер заблокировал автозапуск видео.", "Смотреть вместе", () => { L.ignorePlay = true; Promise.resolve(p.play()).catch(() => {}); applyState(true); });
     });
   } else if (!st.playing && !p.paused) { L.ignorePause = true; p.pause(); hidePill(); }
   paintSyncUi();
@@ -426,27 +350,23 @@ async function pushMyState(kind, custom = {}){
   L.lastRev = rev;
   l.state = { playing, pos, rate, at: B.serverNow(), by: S.clientId, uid: S.user.uid, kind, rev };
   paintSyncUi();
-  try { await B.pushState(l.id, { playing, pos, rate, clientId: S.clientId, kind, rev }); sendMyPresence(); }
-  catch (x) { snack(x.message); }
+  try { await B.pushState(l.id, { playing, pos, rate, clientId: S.clientId, kind, rev }); sendMyPresence(); } catch (x) { snack(x.message); }
 }
 
-/** Перемотать видео на указанную секунду у всех (например, по клику на таймкод в чате) */
 function seekAllTo(sec){
   const l = S.lobby, p = L.player;
   if (!l || !p || !p.ready) return snack("Сначала запустите видео");
   if (!canControl(l)) return snack(`Перематывать может только создатель — ${prof(l.host).nick}`);
-  L.ignoreSeek = true;
-  p.currentTime = sec;
-  pushMyState("seek", { pos: sec });
-  snack(`Перемотка на ${fmt(sec)}`, "ok");
+  L.ignoreSeek = true; p.currentTime = sec; pushMyState("seek", { pos: sec }); snack(`Перемотка на ${fmt(sec)}`, "ok");
 }
 
-/* ================= лобби, плеер и чат ================= */
+/* ================= лобби, плееры (включая сайты целиком) и чат ================= */
 const srcKeyOf = v => !v ? "none" : v.kind + "|" + (v.url || v.key || v.fileName || "");
 
 function setPlayer(p){
   if (L.player) { try { L.player.destroy(); } catch {} }
-  L.player = p; L.ignorePlay = L.ignorePause = L.ignoreSeek = L.ignoreRate = false;
+  L.player = p; L.focusOnly = true;
+  L.ignorePlay = L.ignorePause = L.ignoreSeek = L.ignoreRate = false;
   if (!p) return;
   p.addEventListener("loadedmetadata", () => {
     const l = S.lobby;
@@ -457,14 +377,16 @@ function setPlayer(p){
   p.addEventListener("pause", () => { if (L.ignorePause) { L.ignorePause = false; return; } if (!p.ended) pushMyState("pause", { playing: false }); });
   p.addEventListener("seeked", () => { if (L.ignoreSeek) { L.ignoreSeek = false; return; } pushMyState("seek", { pos: p.currentTime }); });
   p.addEventListener("ratechange", () => { if (L.ignoreRate) { L.ignoreRate = false; return; } pushMyState("rate", { rate: p.rate }); });
+  p.addEventListener("novideo", () => showPill("На странице пока не видно видео — нажмите на плеер на сайте, и Kinnect подхватит синхронизацию."));
   p.addEventListener("error", e => showPlayerError(e.detail));
 }
 
-function closeBrowser(){ if (!L.browser) return; const b = L.browser; L.browser = null; b.engine.destroy(); b.view.remove(); }
+function closeBrowser(){ if (!L.browser) return; const b = L.browser; L.browser = null; b.engine.destroy(); b.view.remove(); if (S.view === "lobby") { L.srcKey = null; updateLobby(); } }
 function closePicker(){ const p = $("#pickerPop"); if (p) { p.hidden = true; p.replaceChildren(); } L.pickerOpen = false; }
 
 function closeLobbyRuntime(){
-  closeBrowser(); closeReactionPop(); closePicker();
+  if (L.browser) { const b = L.browser; L.browser = null; b.engine.destroy(); b.view.remove(); }
+  closeReactionPop(); closePicker();
   clearInterval(L.presenceTimer); L.presenceTimer = 0;
   clearInterval(L.driftTimer); L.driftTimer = 0;
   clearInterval(L.uiTimer); L.uiTimer = 0;
@@ -483,8 +405,7 @@ function sendMyPresence(){
 }
 
 function openLobby(id){
-  closeLobbyRuntime();
-  S.view = "lobby"; S.lobbyId = id;
+  closeLobbyRuntime(); S.view = "lobby"; S.lobbyId = id;
   history.replaceState(null, "", "/?lobby=" + encodeURIComponent(id));
   renderLobbyLoading();
   L.unsubs.push(B.watchLobby(id, async l => {
@@ -497,15 +418,10 @@ function openLobby(id){
 function startLobbyStreams(id){
   if (L.presenceTimer) return;
   L.unsubs.push(
-    B.watchPresence(id, async peers => {
-      L.peers = peers;
-      await warmProfiles(peers.map(p => p.userId));
-      if (S.view === "lobby" && L.mounted) renderSide();
-    }),
+    B.watchPresence(id, async peers => { L.peers = peers; await warmProfiles(peers.map(p => p.userId)); if (S.view === "lobby" && L.mounted) renderSide(); }),
     B.watchMessages(id, async msgs => {
       if (L.lastMsgCount && msgs.length > L.lastMsgCount && L.sideTab !== "chat") L.unread += msgs.length - L.lastMsgCount;
-      L.lastMsgCount = msgs.length;
-      L.messages = msgs;
+      L.lastMsgCount = msgs.length; L.messages = msgs;
       await warmProfiles(msgs.flatMap(m => [m.by, m.replyTo && m.replyTo.by, ...Object.keys(m.r || {})]).filter(Boolean));
       if (S.view === "lobby" && L.mounted) renderSide();
     }),
@@ -539,10 +455,7 @@ function mountLobby(){
   const seek = el("input", { type: "range", class: "seek", id: "seek", min: "0", max: "100", value: "0", step: "1" });
   seek.addEventListener("pointerdown", () => { L.seekingUi = true; });
   seek.addEventListener("input", () => { const t = $("#timeTxt"); if (t && L.player) t.textContent = `${fmt(seek.value)} / ${fmt(L.player.duration || S.lobby?.video?.duration || 0)}`; });
-  seek.addEventListener("change", () => {
-    L.seekingUi = false; const p = L.player; if (!p || !p.ready) return;
-    const pos = Number(seek.value); L.ignoreSeek = true; p.currentTime = pos; pushMyState("seek", { pos });
-  });
+  seek.addEventListener("change", () => { L.seekingUi = false; const p = L.player; if (!p || !p.ready) return; const pos = Number(seek.value); L.ignoreSeek = true; p.currentTime = pos; pushMyState("seek", { pos }); });
   const rateSel = el("select", { class: "select", id: "rateSel", onchange: () => {
     const p = L.player; if (!p || !p.ready) return;
     const rate = Number(rateSel.value); if (p instanceof FilePlayer) L.ignoreRate = true; p.rate = rate; pushMyState("rate", { rate });
@@ -553,44 +466,24 @@ function mountLobby(){
     el("div", { class: "sync-controls" }, playBtn, el("div", { class: "seek-wrap" }, seek, el("span", { class: "time-txt", id: "timeTxt", text: "0:00 / 0:00" })), rateSel, resyncBtn),
     el("div", { class: "sync-status", id: "syncStatus" }));
 
-  // боковая панель: переключатель «Чат / Участники», лента, форма ввода и пикер смайлов/стикеров
   const sideTabs = el("div", { class: "seg", id: "sideTabs" });
   const sideScroll = el("div", { class: "side-scroll", id: "sideScroll" });
-  sideScroll.addEventListener("click", e => {
-    const tcBtn = e.target.closest("button.tc[data-tc]");
-    if (tcBtn) { e.stopPropagation(); seekAllTo(Number(tcBtn.dataset.tc)); }
-  });
+  sideScroll.addEventListener("click", e => { const tcBtn = e.target.closest("button.tc[data-tc]"); if (tcBtn) { e.stopPropagation(); seekAllTo(Number(tcBtn.dataset.tc)); } });
   const chatBanner = el("div", { id: "chatBanner", hidden: true });
-  const chatInput = el("input", { class: "input", id: "chatInput", maxlength: "500", placeholder: "Написать в чат… (можно 12:34 или @Ник)" });
+  const chatInput = el("input", { class: "input", id: "chatInput", maxlength: "500", placeholder: "Написать в чат… (12:34 или @Ник)" });
   const chatForm = el("form", { class: "chat-form", id: "chatForm", onsubmit: async e => {
-    e.preventDefault();
-    const text = chatInput.value.trim();
-    if (!text || !S.lobby) return;
-    const members = (S.lobby.memberIds || []).map(prof);
-    const mentions = findMentions(text, members);
+    e.preventDefault(); const text = chatInput.value.trim(); if (!text || !S.lobby) return;
+    const mentions = findMentions(text, (S.lobby.memberIds || []).map(prof));
     chatInput.value = "";
     try {
-      if (L.editingMsg) {
-        const id = L.editingMsg.id; L.editingMsg = null; renderChatBanner();
-        await B.editMessage(S.lobby.id, id, text, mentions);
-      } else {
-        const replyTo = L.replyTo; L.replyTo = null; renderChatBanner();
-        const vt = L.player && L.player.ready ? L.player.currentTime : 0;
-        await B.sendMessage(S.lobby.id, { text, vt, kind: "text", mentions, replyTo });
-      }
+      if (L.editingMsg) { const id = L.editingMsg.id; L.editingMsg = null; renderChatBanner(); await B.editMessage(S.lobby.id, id, text, mentions); }
+      else { const replyTo = L.replyTo; L.replyTo = null; renderChatBanner(); const vt = L.player && L.player.ready ? L.player.currentTime : 0; await B.sendMessage(S.lobby.id, { text, vt, kind: "text", mentions, replyTo }); }
     } catch (x) { snack(x.message); }
   } },
     el("button", { type: "button", class: "btn soft sm", title: "Смайлы и стикеры", onclick: () => togglePicker("insert"), text: "😊" }),
-    el("button", { type: "button", class: "btn soft sm", title: "Вставить текущий таймкод", onclick: () => {
-      const t = L.player && L.player.ready ? fmt(L.player.currentTime) : "0:00";
-      chatInput.value = (chatInput.value ? chatInput.value + " " : "") + t + " ";
-      chatInput.focus();
-    }, text: "⏱" }),
-    chatInput,
-    el("button", { type: "submit", class: "btn primary sm", text: "➤" }));
+    el("button", { type: "button", class: "btn soft sm", title: "Вставить текущий таймкод", onclick: () => { const t = L.player && L.player.ready ? fmt(L.player.currentTime) : "0:00"; chatInput.value = (chatInput.value ? chatInput.value + " " : "") + t + " "; chatInput.focus(); }, text: "⏱" }),
+    chatInput, el("button", { type: "submit", class: "btn primary sm", text: "➤" }));
   const pickerPop = el("div", { class: "picker-pop", id: "pickerPop", hidden: true });
-
-  const sidePanel = el("aside", { class: "side-panel", id: "sidePanel" }, sideTabs, sideScroll, chatBanner, chatForm, pickerPop);
 
   $("#app").replaceChildren(el("div", { class: "shell" },
     el("header", { class: "lobby-head", id: "lobbyHead" }),
@@ -599,29 +492,21 @@ function mountLobby(){
         el("section", { class: "stage", id: "stage" }, videoEl, el("div", { id: "embed", hidden: true }),
           el("div", { class: "pill", id: "pill", hidden: true }), el("div", { class: "stage-over", id: "over" })),
         syncBar, el("div", { class: "video-bar", id: "videoBar" })),
-      sidePanel)));
+      el("aside", { class: "side-panel", id: "sidePanel" }, sideTabs, sideScroll, chatBanner, chatForm, pickerPop))));
 }
 
 function togglePicker(mode, reactMsgId){
-  const pop = $("#pickerPop");
-  if (!pop) return;
+  const pop = $("#pickerPop"); if (!pop) return;
   if (L.pickerOpen && mode === "insert") return closePicker();
-  L.pickerOpen = true;
-  pop.hidden = false;
+  L.pickerOpen = true; pop.hidden = false;
   pop.replaceChildren(buildPicker({
     mode,
     onEmoji: async e => {
-      if (mode === "react" && reactMsgId) {
-        closePicker();
-        try { await B.reactMessage(S.lobby.id, reactMsgId, e); } catch (x) { snack(x.message); }
-      } else {
-        const inp = $("#chatInput");
-        if (inp) { inp.value += e; inp.focus(); }
-      }
+      if (mode === "react" && reactMsgId) { closePicker(); try { await B.reactMessage(S.lobby.id, reactMsgId, e); } catch (x) { snack(x.message); } }
+      else { const inp = $("#chatInput"); if (inp) { inp.value += e; inp.focus(); } }
     },
     onSticker: async id => {
-      closePicker();
-      if (!S.lobby) return;
+      closePicker(); if (!S.lobby) return;
       const replyTo = L.replyTo; L.replyTo = null; renderChatBanner();
       const vt = L.player && L.player.ready ? L.player.currentTime : 0;
       try { await B.sendMessage(S.lobby.id, { text: id, vt, kind: "sticker", replyTo }); } catch (x) { snack(x.message); }
@@ -634,122 +519,64 @@ function renderChatBanner(){
   const b = $("#chatBanner"); if (!b) return;
   if (L.editingMsg) {
     b.hidden = false; b.className = "chat-banner";
-    b.replaceChildren(el("span", { text: "Правка сообщения" }),
-      el("button", { type: "button", class: "btn ghost sm", onclick: () => { L.editingMsg = null; $("#chatInput").value = ""; renderChatBanner(); }, text: "✕" }));
+    b.replaceChildren(el("span", { text: "Правка сообщения" }), el("button", { type: "button", class: "btn ghost sm", onclick: () => { L.editingMsg = null; $("#chatInput").value = ""; renderChatBanner(); }, text: "✕" }));
   } else if (L.replyTo) {
     b.hidden = false; b.className = "chat-banner";
     const preview = L.replyTo.kind === "sticker" ? stickerText(L.replyTo.text) : L.replyTo.text;
-    b.replaceChildren(el("span", { text: `Ответ ${prof(L.replyTo.by).nick}: ${preview.slice(0, 40)}` }),
-      el("button", { type: "button", class: "btn ghost sm", onclick: () => { L.replyTo = null; renderChatBanner(); }, text: "✕" }));
-  } else {
-    b.hidden = true; b.replaceChildren();
-  }
+    b.replaceChildren(el("span", { text: `Ответ ${prof(L.replyTo.by).nick}: ${preview.slice(0, 40)}` }), el("button", { type: "button", class: "btn ghost sm", onclick: () => { L.replyTo = null; renderChatBanner(); }, text: "✕" }));
+  } else { b.hidden = true; b.replaceChildren(); }
 }
 
 function renderSide(){
   const l = S.lobby; if (!l || !L.mounted) return;
-  const peerMap = new Map(L.peers.map(p => [p.userId, p]));
-  const onlineCount = l.memberIds.filter(id => peerMap.has(id)).length;
-
+  const peerMap = new Map(L.peers.map(p => [p.userId, p])), onlineCount = l.memberIds.filter(id => peerMap.has(id)).length;
   $("#sideTabs").replaceChildren(
-    el("button", { type: "button", "aria-pressed": String(L.sideTab === "chat"), onclick: () => { L.sideTab = "chat"; L.unread = 0; renderSide(); } },
-      "Чат", L.unread ? el("span", { class: "badge", text: String(L.unread) }) : null),
-    el("button", { type: "button", "aria-pressed": String(L.sideTab === "members"), onclick: () => { L.sideTab = "members"; closePicker(); renderSide(); } },
-      `Участники (${onlineCount}/${l.memberIds.length})`));
+    el("button", { type: "button", "aria-pressed": String(L.sideTab === "chat"), onclick: () => { L.sideTab = "chat"; L.unread = 0; renderSide(); } }, "Чат", L.unread ? el("span", { class: "badge", text: String(L.unread) }) : null),
+    el("button", { type: "button", "aria-pressed": String(L.sideTab === "members"), onclick: () => { L.sideTab = "members"; closePicker(); renderSide(); } }, `Участники (${onlineCount}/${l.memberIds.length})`));
 
   const scroll = $("#sideScroll"), form = $("#chatForm"), banner = $("#chatBanner");
   if (L.sideTab === "members") {
     form.hidden = true; banner.hidden = true;
-    scroll.replaceChildren(
-      el("div", { class: "list" }, l.memberIds.map(id => {
-        const p = prof(id), pr = peerMap.get(id);
-        const ava = el("span", { class: "ava-wrap" }, avatar(p, "sm"), pr ? el("span", { class: "online-dot" + (pr.away ? " away" : "") }) : null);
-        const status = pr ? (pr.buf ? "⏳ подгружает…" : pr.playing ? "▶ " + fmt(pr.t) : pr.t > 0 ? "⏸ " + fmt(pr.t) : "в лобби") : "не в сети";
-        return el("div", { class: "member-row" },
-          el("div", { class: "person-info" }, ava,
-            el("div", { style: "min-width:0" },
-              el("div", { class: "person-name", text: p.nick + (id === S.user.uid ? " (вы)" : "") }),
-              el("div", { class: "watcher-meta", text: status }))),
-          id === l.host ? el("span", { class: "chip host", text: "Создатель" }) : null);
-      })),
-      l.invitedIds.length ? [
-        el("h3", { style: "margin-top:8px", text: `Приглашены (${l.invitedIds.length})` }),
-        el("div", { class: "list" }, l.invitedIds.map(id => {
-          const p = prof(id);
-          return el("div", { class: "member-row" },
-            el("div", { class: "person-info" }, avatar(p, "sm"), el("span", { class: "person-name muted", text: p.nick })),
-            el("span", { class: "hint", text: "ожидает" }));
-        })),
-      ] : null);
+    scroll.replaceChildren(el("div", { class: "list" }, l.memberIds.map(id => {
+      const p = prof(id), pr = peerMap.get(id);
+      const ava = el("span", { class: "ava-wrap" }, avatar(p, "sm"), pr ? el("span", { class: "online-dot" + (pr.away ? " away" : "") }) : null);
+      const status = pr ? (pr.buf ? "⏳ подгружает…" : pr.playing ? "▶ " + fmt(pr.t) : pr.t > 0 ? "⏸ " + fmt(pr.t) : "в лобби") : "не в сети";
+      return el("div", { class: "member-row" }, el("div", { class: "person-info" }, ava,
+        el("div", { style: "min-width:0" }, el("div", { class: "person-name", text: p.nick + (id === S.user.uid ? " (вы)" : "") }), el("div", { class: "watcher-meta", text: status }))),
+        id === l.host ? el("span", { class: "chip host", text: "Создатель" }) : null);
+    })), l.invitedIds.length ? [el("h3", { style: "margin-top:8px", text: `Приглашены (${l.invitedIds.length})` }), el("div", { class: "list" }, l.invitedIds.map(id => {
+      const p = prof(id);
+      return el("div", { class: "member-row" }, el("div", { class: "person-info" }, avatar(p, "sm"), el("span", { class: "person-name muted", text: p.nick })), el("span", { class: "hint", text: "ожидает" }));
+    }))] : null);
     return;
   }
 
-  form.hidden = false;
-  renderChatBanner();
-  const me = S.user.uid;
-  const maxDur = (L.player && L.player.duration) || (l.video && l.video.duration) || 0;
-  const nicks = (l.memberIds || []).map(id => prof(id).nick);
-
-  if (!L.messages.length) {
-    scroll.replaceChildren(el("div", { class: "empty", style: "margin:auto 0" },
-      el("p", { text: "Чат пуст. Напишите сообщение, отправьте стикер или таймкод вроде 12:34." })));
-    return;
-  }
+  form.hidden = false; renderChatBanner();
+  const me = S.user.uid, maxDur = (L.player && L.player.duration) || (l.video && l.video.duration) || 0, nicks = (l.memberIds || []).map(id => prof(id).nick);
+  if (!L.messages.length) return scroll.replaceChildren(el("div", { class: "empty", style: "margin:auto 0" }, el("p", { text: "Чат пуст. Напишите сообщение, стикер или таймкод 12:34." })));
 
   scroll.replaceChildren(...L.messages.map(m => {
-    const author = prof(m.by);
-    const mine = m.by === me;
-    const timeStr = m.ts ? new Date(m.ts).toLocaleTimeString("ru", { hour: "2-digit", minute: "2-digit" }) : "";
-    const myReact = (m.r && m.r[me]) || "";
-
+    const author = prof(m.by), mine = m.by === me, timeStr = m.ts ? new Date(m.ts).toLocaleTimeString("ru", { hour: "2-digit", minute: "2-digit" }) : "", myReact = (m.r && m.r[me]) || "";
     const openMenu = anchor => {
-      const actions = [
-        { label: "Ответить", run: () => { L.editingMsg = null; L.replyTo = { id: m.id, by: m.by, kind: m.kind, text: m.text }; renderChatBanner(); $("#chatInput").focus(); } },
-      ];
-      if (mine && m.kind !== "sticker") {
-        actions.push({ label: "Изменить", run: () => { L.replyTo = null; L.editingMsg = m; renderChatBanner(); const i = $("#chatInput"); i.value = m.text; i.focus(); } });
-      }
-      if (mine || l.host === me) {
-        actions.push({ label: "Удалить", danger: true, run: () => B.deleteMessage(l.id, m.id).catch(x => snack(x.message)) });
-      }
-      showReactionPop({
-        host: document.body, anchor, current: myReact,
-        onPick: e => B.reactMessage(l.id, m.id, myReact === e ? null : e).catch(x => snack(x.message)),
-        onMore: () => togglePicker("react", m.id),
-        actions,
-      });
+      const actions = [{ label: "Ответить", run: () => { L.editingMsg = null; L.replyTo = { id: m.id, by: m.by, kind: m.kind, text: m.text }; renderChatBanner(); $("#chatInput").focus(); } }];
+      if (mine && m.kind !== "sticker") actions.push({ label: "Изменить", run: () => { L.replyTo = null; L.editingMsg = m; renderChatBanner(); const i = $("#chatInput"); i.value = m.text; i.focus(); } });
+      if (mine || l.host === me) actions.push({ label: "Удалить", danger: true, run: () => B.deleteMessage(l.id, m.id).catch(x => snack(x.message)) });
+      showReactionPop({ host: document.body, anchor, current: myReact, onPick: e => B.reactMessage(l.id, m.id, myReact === e ? null : e).catch(x => snack(x.message)), onMore: () => togglePicker("react", m.id), actions });
     };
-
     let content;
-    if (m.kind === "sticker") {
-      content = stickerEl(m.text);
-      content.addEventListener("click", () => openMenu(content));
-    } else if (jumboCount(m.text) && !m.replyTo) {
-      content = el("div", { class: "jumbo", text: m.text });
-      content.addEventListener("click", () => openMenu(content));
-    } else {
+    if (m.kind === "sticker") { content = stickerEl(m.text); content.addEventListener("click", () => openMenu(content)); }
+    else if (jumboCount(m.text) && !m.replyTo) { content = el("div", { class: "jumbo", text: m.text }); content.addEventListener("click", () => openMenu(content)); }
+    else {
       const pieces = splitMentions(m.text, nicks, part => linkifyTimecodes(part, maxDur, fmt));
-      content = el("div", { class: "msg-bubble" },
-        m.replyTo ? el("div", { class: "msg-reply", text: `${prof(m.replyTo.by).nick}: ${m.replyTo.kind === "sticker" ? stickerText(m.replyTo.text) : m.replyTo.text}` }) : null,
-        ...pieces);
+      content = el("div", { class: "msg-bubble" }, m.replyTo ? el("div", { class: "msg-reply", text: `${prof(m.replyTo.by).nick}: ${m.replyTo.kind === "sticker" ? stickerText(m.replyTo.text) : m.replyTo.text}` }) : null, ...pieces);
       content.addEventListener("click", e => { if (!e.target.closest("button.tc")) openMenu(content); });
     }
-
-    // группируем реакции по смайлу: { "🔥": 3 }
-    const counts = new Map();
-    for (const em of Object.values(m.r || {})) counts.set(em, (counts.get(em) || 0) + 1);
+    const counts = new Map(); for (const em of Object.values(m.r || {})) counts.set(em, (counts.get(em) || 0) + 1);
     const reacts = counts.size ? el("div", { class: "msg-reacts" }, [...counts.entries()].map(([em, cnt]) =>
-      el("button", { type: "button", class: "react-chip" + (myReact === em ? " on" : ""),
-        onclick: () => B.reactMessage(l.id, m.id, myReact === em ? null : em).catch(x => snack(x.message)),
-        text: `${em} ${cnt}` }))) : null;
-
-    return el("div", { class: "msg" + (mine ? " mine" : "") },
-      avatar(author, "xs"),
+      el("button", { type: "button", class: "react-chip" + (myReact === em ? " on" : ""), onclick: () => B.reactMessage(l.id, m.id, myReact === em ? null : em).catch(x => snack(x.message)), text: `${em} ${cnt}` }))) : null;
+    return el("div", { class: "msg" + (mine ? " mine" : "") }, avatar(author, "xs"),
       el("div", { class: "msg-col" },
-        el("div", { class: "msg-meta" },
-          el("b", { text: author.nick }),
-          m.vt ? el("button", { type: "button", class: "tc", "data-tc": String(m.vt), title: "Перейти к моменту видео", text: fmt(m.vt) }) : null,
-          el("span", { text: timeStr + (m.editedAt ? " · изм." : "") })),
+        el("div", { class: "msg-meta" }, el("b", { text: author.nick }), m.vt ? el("button", { type: "button", class: "tc", "data-tc": String(m.vt), text: fmt(m.vt) }) : null, el("span", { text: timeStr + (m.editedAt ? " · изм." : "") })),
         content, reacts));
   }));
   scroll.scrollTop = scroll.scrollHeight;
@@ -763,13 +590,8 @@ function paintSyncUi(){
   const ready = !!(p && p.ready), ctrl = canControl(l);
   btn.disabled = !ready || !ctrl; seek.disabled = !ready || !ctrl; rateSel.disabled = !ready || !ctrl;
   btn.textContent = (ready ? !p.paused : st.playing) ? "⏸ Пауза" : "▶ Пуск";
-  const dur = (ready && p.duration) || (l.video && l.video.duration) || 0;
-  const cur = ready ? p.currentTime : expected(st);
-  if (!L.seekingUi) {
-    seek.max = String(Math.max(1, Math.floor(dur || cur || 100)));
-    seek.value = String(Math.floor(cur || 0));
-    txt.textContent = `${fmt(cur)} / ${dur ? fmt(dur) : "—:—"}`;
-  }
+  const dur = (ready && p.duration) || (l.video && l.video.duration) || 0, cur = ready ? p.currentTime : expected(st);
+  if (!L.seekingUi) { seek.max = String(Math.max(1, Math.floor(dur || cur || 100))); seek.value = String(Math.floor(cur || 0)); txt.textContent = `${fmt(cur)} / ${dur ? fmt(dur) : "—:—"}`; }
   rateSel.value = String(st.rate || 1);
   const labels = { play: "запустил", pause: "поставил на паузу", seek: "перемотал", rate: "изменил скорость" };
   const who = st.uid ? prof(st.uid).nick : "";
@@ -785,23 +607,17 @@ function updateLobby(){
     L.mounted = false; setPlayer(null);
     return $("#app").replaceChildren(el("main", { class: "center" }, el("div", { class: "card" },
       el("span", { class: "chip " + (l.visibility === "open" ? "open" : ""), text: l.visibility === "open" ? "Открытое лобби" : "Закрытое лобби" }),
-      el("h1", { text: l.name }),
-      el("p", { class: "muted", text: `Создатель: ${prof(l.host).nick} · ${plural(l.memberIds.length, "участник", "участника", "участников")}` }),
+      el("h1", { text: l.name }), el("p", { class: "muted", text: `Создатель: ${prof(l.host).nick} · ${plural(l.memberIds.length, "участник", "участника", "участников")}` }),
       el("button", { class: "btn primary block", onclick: async () => { try { await B.joinLobby(l.id); snack("Вы вошли в лобби", "ok"); } catch (x) { snack(x.message); } }, text: "Войти в лобби" }),
       el("button", { class: "btn soft block", onclick: () => { S.tab = "lobbies"; renderApp(); }, text: "← Назад" }))));
   }
-
   if (!L.mounted) mountLobby();
   startLobbyStreams(l.id);
   renderLobbyHead(l);
   renderVideoBar(l);
   renderSide();
   updateSource(l);
-
-  if (l.state && l.state.rev && l.state.rev !== L.lastRev) {
-    L.lastRev = l.state.rev;
-    if (l.state.by !== S.clientId) applyState(false);
-  }
+  if (l.state && l.state.rev && l.state.rev !== L.lastRev) { L.lastRev = l.state.rev; if (l.state.by !== S.clientId) applyState(false); }
   paintSyncUi();
 }
 
@@ -814,55 +630,92 @@ function renderLobbyHead(l){
       el("span", { class: "chip " + (l.visibility === "open" ? "open" : ""), text: l.visibility === "open" ? "Открытое" : "Закрытое" })),
     el("div", { class: "row-wrap" },
       canControl(l) ? el("button", { class: "btn primary sm", onclick: () => openVideoDialog(), text: "Выбрать видео" }) : null,
-      browserSupported() && canControl(l) ? el("button", { class: "btn soft sm", onclick: () => openBrowser(), text: "🌐 Браузер" }) : null,
+      canBrowse() && canControl(l) ? el("button", { class: "btn soft sm", onclick: () => openBrowser(), text: "🌐 Браузер" }) : null,
       isHost ? el("button", { class: "btn soft sm", onclick: async () => {
         const next = (l.perms || "all") === "all" ? "host" : "all";
         try { await B.patchLobby(l.id, { perms: next }); snack(next === "host" ? "Управляет только создатель" : "Управлять могут все", "ok"); } catch (x) { snack(x.message); }
       }, text: (l.perms || "all") === "host" ? "🔒 Только я" : "🔓 Управляют все" }) : null,
       el("button", { class: "btn soft sm", onclick: () => openInviteModal(l), text: "+ Пригласить" }),
       el("button", { class: "btn soft sm", onclick: async () => { await copyText(location.origin + "/?lobby=" + encodeURIComponent(l.id)); snack("Ссылка скопирована", "ok"); }, text: "Ссылка" }),
-      isHost
-        ? el("button", { class: "btn danger sm", onclick: () => confirmDeleteLobby(l), text: "Удалить" })
+      isHost ? el("button", { class: "btn danger sm", onclick: () => confirmDeleteLobby(l), text: "Удалить" })
         : el("button", { class: "btn danger sm", onclick: async () => { try { await B.clearPresence(l.id); await B.leaveLobby(l.id); snack("Вы вышли из лобби"); S.tab = "lobbies"; renderApp(); } catch (x) { snack(x.message); } }, text: "Выйти" })));
 }
 
 function renderVideoBar(l){
   const v = l.video, bar = $("#videoBar");
   if (!v) {
-    bar.replaceChildren(
-      el("div", { class: "video-meta" }, el("span", { class: "video-title", text: "Видео не выбрано" }),
-        el("span", { class: "hint", text: "YouTube, Rutube, VK Видео, прямые ссылки и свои файлы" })),
+    bar.replaceChildren(el("div", { class: "video-meta" }, el("span", { class: "video-title", text: "Видео не выбрано" }),
+      el("span", { class: "hint", text: "YouTube, Rutube, VK Видео, любые сайты (режим «только плеер») и свои файлы" })),
       canControl(l) ? el("button", { class: "btn primary sm", onclick: () => openVideoDialog(), text: "Выбрать видео" }) : null);
     return;
   }
-  const sourceLabel = v.kind === "local" ? "Свой файл" : (parseLink(v.url)?.label || "Ссылка");
+  let sourceLabel = "Ссылка";
+  if (v.kind === "local") sourceLabel = "Свой файл";
+  else if (v.kind === "web") { try { sourceLabel = "Сайт целиком · " + new URL(v.url).hostname; } catch { sourceLabel = "Сайт целиком"; } }
+  else sourceLabel = parseLink(v.url)?.label || "Ссылка";
+
   bar.replaceChildren(
     el("div", { class: "video-meta" },
       el("span", { class: "video-title", text: v.title + (v.episode ? " · " + v.episode : "") }),
       el("span", { class: "hint", text: `${sourceLabel} · поставил ${prof(v.by).nick}${v.duration ? " · " + fmt(v.duration) : ""}` })),
-    canControl(l) ? el("button", { class: "btn soft sm", onclick: () => openVideoDialog(), text: "Сменить видео" }) : null);
+    el("div", { class: "row-wrap" },
+      v.kind === "web" && L.player && L.player.setFocus ? el("button", { type: "button", class: "btn soft sm", onclick: () => {
+        L.focusOnly = !L.focusOnly; L.player.setFocus(L.focusOnly); renderVideoBar(S.lobby);
+        snack(L.focusOnly ? "Режим «только плеер» включён" : "Показана вся страница сайта");
+      }, text: L.focusOnly ? "🎯 Только плеер" : "📄 Вся страница" }) : null,
+      v.kind === "web" && L.player && L.player.reload ? el("button", { type: "button", class: "btn soft sm", onclick: () => L.player.reload(), text: "⟳ Страница" }) : null,
+      canControl(l) ? el("button", { class: "btn soft sm", onclick: () => openVideoDialog(), text: "Сменить видео" }) : null));
 }
 
 function showOver(...nodes){ const over = $("#over"); if (!over) return; over.hidden = false; over.replaceChildren(el("div", { class: "stage-inner" }, ...nodes)); }
+
+async function switchToWeb(v){
+  const l = S.lobby; if (!l || !canControl(l)) return;
+  try { await B.setVideo(l.id, { ...v, kind: "web", duration: 0 }, S.clientId); snack("Открываем сайт целиком в окне плеера", "ok"); }
+  catch (x) { snack(x.message); }
+}
+
 function showPlayerError(msg){
   const l = S.lobby; if (!l || !l.video) return;
+  const v = l.video;
   showOver(el("div", { class: "stage-icon", text: "⚠️" }), el("h2", { text: "Видео не открылось" }),
-    el("p", { text: msg || "Проверьте ссылку или попробуйте другой источник." }),
-    canControl(l) ? el("button", { class: "btn primary", onclick: () => openVideoDialog(), text: "Выбрать другое видео" }) : null);
+    el("p", { text: msg || "Сайт запрещает обычное встраивание. Попробуйте открыть страницу целиком." }),
+    el("div", { class: "row-wrap", style: "justify-content:center" },
+      v.kind === "link" && canControl(l) ? el("button", { class: "btn primary", onclick: () => switchToWeb(v), text: "🌐 Открыть сайт целиком" }) : null,
+      canControl(l) ? el("button", { class: "btn soft", onclick: () => openVideoDialog(), text: "Другое видео" }) : null));
 }
 
 function updateSource(l){
+  if (L.browser) return;
   const v = l.video, over = $("#over"), embed = $("#embed");
   if (!v) {
     if (L.srcKey !== "none") { setPlayer(null); embed.replaceChildren(); embed.hidden = true; L.srcKey = "none"; }
     return showOver(el("div", { class: "stage-icon", text: "🎬" }), el("h2", { text: "На экране пока пусто" }),
-      el("p", { text: "Вставьте ссылку с YouTube, Rutube, VK Видео или выберите видеофайл." }),
+      el("p", { text: "Вставьте ссылку на YouTube, Rutube, VK Видео, любой сайт с видео или выберите файл." }),
       canControl(l) ? el("div", { class: "row-wrap", style: "justify-content:center" },
         el("button", { class: "btn primary", onclick: () => openVideoDialog(), text: "Выбрать видео" }),
-        browserSupported() ? el("button", { class: "btn soft", onclick: () => openBrowser(), text: "🌐 Найти в браузере" }) : null) : null);
+        canBrowse() ? el("button", { class: "btn soft", onclick: () => openBrowser(), text: "🌐 Найти в браузере" }) : null) : null);
   }
   const key = srcKeyOf(v);
-  const start = make => { setPlayer(null); embed.replaceChildren(); L.srcKey = key; L.lastRev = l.state && l.state.rev; setPlayer(make()); over.hidden = true; };
+  const start = make => { setPlayer(null); embed.replaceChildren(); L.srcKey = key; L.lastRev = l.state && l.state.rev; setPlayer(make()); over.hidden = true; renderVideoBar(l); };
+
+  // Режим «сайт целиком / только плеер» (Android WebView, Electron <webview>, браузер через Cloudflare Proxy)
+  if (v.kind === "web") {
+    if (L.srcKey === key) return;
+    let host = ""; try { host = new URL(v.url).hostname; } catch {}
+    if (nativeSiteSupported()) {
+      embed.hidden = false;
+      embed.replaceChildren(el("div", { class: "web-wait" }, el("b", { text: host || "Загружаем сайт…" })));
+      start(() => new SitePlayer($("#stage"), v.url));
+      return;
+    }
+    if (desktopSiteSupported()) { embed.hidden = false; start(() => new DesktopSitePlayer(embed, v.url)); return; }
+    if (proxyReady()) { embed.hidden = false; start(() => new ProxySitePlayer(embed, v.url, proxyBase)); return; }
+    setPlayer(null); embed.replaceChildren(); embed.hidden = true; L.srcKey = key;
+    return showOver(el("div", { class: "stage-icon", text: "🌐" }), el("h2", { text: "Сайт открывается через прокси или приложение" }),
+      el("p", { text: `Укажите адрес Cloudflare Worker в public/proxy-config.js либо откройте Kinnect на Android / компьютере.` }),
+      el("a", { class: "btn primary", href: v.url, target: "_blank", rel: "noopener", text: "Открыть сайт отдельно" }));
+  }
 
   if (v.kind === "link") {
     if (L.srcKey === key) return;
@@ -886,12 +739,10 @@ function updateSource(l){
 }
 
 function filePicker(l){
-  const id = "pick-" + rid(4);
-  const inp = el("input", { type: "file", accept: "video/*,.mkv,.mp4,.webm,.mov,.m4v", class: "sr", id });
+  const id = "pick-" + rid(4), inp = el("input", { type: "file", accept: "video/*,.mkv,.mp4,.webm,.mov,.m4v", class: "sr", id });
   inp.addEventListener("change", () => {
     const f = inp.files && inp.files[0]; if (!f) return;
-    const key = srcKeyOf(l.video);
-    const old = S.localFiles.get(l.id + "|" + key); if (old) URL.revokeObjectURL(old.url);
+    const key = srcKeyOf(l.video), old = S.localFiles.get(l.id + "|" + key); if (old) URL.revokeObjectURL(old.url);
     S.localFiles.set(l.id + "|" + key, { url: URL.createObjectURL(f), name: f.name, size: f.size });
     if (l.video.size && Math.abs(f.size - l.video.size) > 1048576) snack("Размер файла отличается — возможно, это другая версия.");
     L.srcKey = null; updateLobby();
@@ -902,31 +753,45 @@ function filePicker(l){
 function openVideoDialog(pre){
   const l = S.lobby;
   if (!l || !canControl(l)) return snack("В этом лобби видео выбирает только создатель");
-  let mode = "link";
-  const linkIn = el("input", { class: "input", type: "url", placeholder: "https://youtube.com/watch?v=…", value: pre?.url || "" });
+  let mode = "link", webTouched = !!(pre && pre.url);
+  const linkIn = el("input", { class: "input", type: "url", placeholder: "https://youtube.com/watch?v=… или любой сайт", value: pre?.url || "" });
   const detect = el("p", { class: "detect" });
+  const webMode = el("input", { type: "checkbox", checked: !!(pre && pre.url) });
+  webMode.addEventListener("change", () => { webTouched = true; onLink(); });
+  const webRow = el("label", { class: "opt" }, webMode, el("span", null,
+    el("b", { text: "Открыть сайт целиком в Kinnect (режим «только плеер»)" }),
+    el("small", { text: nativeSiteSupported() || desktopSiteSupported()
+      ? "Страница откроется во встроенном браузере, лишние элементы скроются, а пауза и перемотка станут общими."
+      : proxyReady() ? "Страница откроется через прокси Cloudflare, а плеер растянется на всё окно." : "В браузере нужен прокси Cloudflare (public/proxy-config.js)." })));
+
   const fileIn = el("input", { class: "input", type: "file", accept: "video/*,.mkv,.mp4,.webm,.mov,.m4v" });
   const titleIn = el("input", { class: "input", maxlength: "80", placeholder: "Например, Интерстеллар", value: pre?.title || "" });
   const epIn = el("input", { class: "input", maxlength: "30", placeholder: "1 сезон, 2 серия" });
-  const linkBox = el("div", { class: "field" }, field("Ссылка на видео", linkIn), detect);
+  const linkBox = el("div", { class: "field" }, field("Ссылка на видео или сайт", linkIn), detect, webRow);
   const fileBox = el("div", { class: "field", hidden: true }, field("Видеофайл на этом устройстве", fileIn),
     el("p", { class: "hint", text: "Файл никуда не загружается: друзья выберут у себя копию того же файла." }));
   const seg = el("div", { class: "seg" });
   const paintSeg = () => {
     seg.replaceChildren(
-      el("button", { type: "button", "aria-pressed": String(mode === "link"), onclick: () => { mode = "link"; paintSeg(); }, text: "Ссылка" }),
+      el("button", { type: "button", "aria-pressed": String(mode === "link"), onclick: () => { mode = "link"; paintSeg(); }, text: "Ссылка / сайт" }),
       el("button", { type: "button", "aria-pressed": String(mode === "file"), onclick: () => { mode = "file"; paintSeg(); }, text: "Свой файл" }));
     linkBox.hidden = mode !== "link"; fileBox.hidden = mode !== "file";
   };
   paintSeg();
-  const onLink = () => {
+  function onLink(){
     const val = linkIn.value.trim(); detect.className = "detect";
-    if (!val) { detect.textContent = "YouTube, Rutube, VK Видео, .mp4 или .m3u8"; return; }
+    if (!val) { detect.textContent = "YouTube, Rutube, VK Видео, прямая ссылка или любой сайт с видео"; return; }
     const info = parseLink(val);
     if (!info) { detect.textContent = "Это не похоже на ссылку."; return; }
+    if (!webTouched) webMode.checked = !!(info.guess || info.provider === "unsupported");
+    if (webMode.checked) {
+      let host = ""; try { host = new URL(val).hostname; } catch {}
+      detect.className = "detect ok"; detect.textContent = `🌐 Сайт ${host} откроется целиком в режиме «только плеер»`;
+      return;
+    }
     if (info.provider === "unsupported") { detect.textContent = `${info.label}: ${info.why}`; return; }
     detect.className = "detect ok"; detect.textContent = "✓ Распознано: " + info.label;
-  };
+  }
   linkIn.addEventListener("input", onLink); onLink();
   fileIn.addEventListener("change", () => { const f = fileIn.files[0]; if (f && !titleIn.value.trim()) titleIn.value = f.name.replace(/\.[^.]+$/, "").replace(/[._]+/g, " ").trim(); });
 
@@ -935,8 +800,9 @@ function openVideoDialog(pre){
     let info;
     if (mode === "link") {
       const li = parseLink(linkIn.value);
-      if (!li || li.provider === "unsupported") throw new Error(li?.why || "Вставьте корректную ссылку на видео.");
-      info = { title: title.slice(0, 80), episode: epIn.value.trim().slice(0, 30), kind: "link", url: linkIn.value.trim().slice(0, 2000), fileName: "", size: 0, duration: 0, by: S.user.uid };
+      if (!li) throw new Error("Вставьте корректную ссылку.");
+      if (!webMode.checked && li.provider === "unsupported") throw new Error("Вставьте ссылку на видео или включите «Открыть сайт целиком».");
+      info = { title: title.slice(0, 80), episode: epIn.value.trim().slice(0, 30), kind: webMode.checked ? "web" : "link", url: linkIn.value.trim().slice(0, 2000), fileName: "", size: 0, duration: 0, by: S.user.uid };
     } else {
       const f = fileIn.files[0]; if (!f) throw new Error("Выберите видеофайл.");
       info = { title: title.slice(0, 80), episode: epIn.value.trim().slice(0, 30), kind: "local", url: "", fileName: f.name.slice(0, 200), size: f.size, duration: 0, by: S.user.uid };
@@ -949,8 +815,9 @@ function openVideoDialog(pre){
 }
 
 function openBrowser(startUrl = "https://rutube.ru"){
-  if (!browserSupported()) return;
-  closeBrowser();
+  if (!canBrowse()) return;
+  if (L.browser) closeBrowser();
+  setPlayer(null); L.srcKey = null;
   const back = el("button", { type: "button", class: "btn soft sm", disabled: true, text: "←" });
   const fwd = el("button", { type: "button", class: "btn soft sm", disabled: true, text: "→" });
   const rel = el("button", { type: "button", class: "btn soft sm", text: "⟳" });
@@ -961,7 +828,7 @@ function openBrowser(startUrl = "https://rutube.ru"){
   const view = el("div", { class: "browser-overlay" },
     el("form", { class: "browser-bar", onsubmit: e => { e.preventDefault(); const raw = addr.value.trim(); engine.load(/^https?:\/\//i.test(raw) ? raw : "https://" + raw); } }, back, fwd, rel, addr, pick, close), box);
   document.body.append(view);
-  const engine = makeBrowser(box, startUrl);
+  const engine = makeBrowser(box, startUrl, proxyReady() ? proxyBase : "");
   back.addEventListener("click", () => engine.go(-1));
   fwd.addEventListener("click", () => engine.go(1));
   rel.addEventListener("click", () => engine.reload());
@@ -981,21 +848,14 @@ function confirmDeleteLobby(l){
 function viewFriends(){
   const me = S.user.uid, friends = acceptedFriendIds(), incoming = incomingReqs(), outgoing = outgoingReqs();
   const relation = new Map();
-  S.friendReqs.forEach(r => {
-    const other = friendPeer(r); if (!other) return;
-    if (r.status === "accepted") relation.set(other, "friend");
-    else if (r.from === me) relation.set(other, "out");
-    else relation.set(other, "in");
-  });
-  const searchIn = el("input", { class: "input", placeholder: "Введите ник или 6-значный код друга" });
-  const searchBtn = el("button", { class: "btn primary", text: "Найти" });
-  const resultsBox = el("div", { class: "list" });
+  S.friendReqs.forEach(r => { const other = friendPeer(r); if (!other) return; if (r.status === "accepted") relation.set(other, "friend"); else if (r.from === me) relation.set(other, "out"); else relation.set(other, "in"); });
+  const searchIn = el("input", { class: "input", placeholder: "Введите ник или 6-значный код друга" }), searchBtn = el("button", { class: "btn primary", text: "Найти" }), resultsBox = el("div", { class: "list" });
   const searchForm = el("form", { onsubmit: async e => {
     e.preventDefault(); const q = searchIn.value.trim(); if (!q) return resultsBox.replaceChildren();
     searchBtn.disabled = true; resultsBox.replaceChildren(el("p", { class: "hint", text: "Ищем…" }));
     try {
       const found = await B.searchUsers(q); found.forEach(p => S.profiles.set(p.uid, p));
-      if (!found.length) resultsBox.replaceChildren(el("p", { class: "hint", text: "Никого не нашли. Проверьте ник или код друга." }));
+      if (!found.length) resultsBox.replaceChildren(el("p", { class: "hint", text: "Никого не нашли." }));
       else resultsBox.replaceChildren(...found.map(p => {
         const rel = relation.get(p.uid);
         let action;
@@ -1003,46 +863,32 @@ function viewFriends(){
         else if (rel === "out") action = el("span", { class: "chip", text: "Заявка отправлена" });
         else if (rel === "in") action = el("button", { class: "btn primary sm", onclick: async () => { try { await B.acceptFriend(p.uid); snack(`${p.nick} теперь в друзьях`, "ok"); } catch (x) { snack(x.message); } }, text: "Принять" });
         else action = el("button", { class: "btn primary sm", onclick: async ev => { ev.currentTarget.disabled = true; try { await B.requestFriend(p.uid); snack("Заявка отправлена", "ok"); } catch (x) { snack(x.message); ev.currentTarget.disabled = false; } }, text: "Добавить" });
-        return el("div", { class: "person" }, el("div", { class: "person-info" }, avatar(p),
-          el("div", null, el("div", { class: "person-name", text: p.nick }), el("div", { class: "hint", text: `Код: ${p.code}` }))), action);
+        return el("div", { class: "person" }, el("div", { class: "person-info" }, avatar(p), el("div", null, el("div", { class: "person-name", text: p.nick }), el("div", { class: "hint", text: `Код: ${p.code}` }))), action);
       }));
     } catch (x) { resultsBox.replaceChildren(el("p", { class: "err", text: x.message })); }
     searchBtn.disabled = false;
   } }, el("div", { class: "row" }, searchIn, searchBtn));
 
-  const sections = [
-    el("section", { class: "section" },
-      el("div", { class: "section-head" }, el("h2", { text: "Найти друга" }),
-        el("button", { class: "code", type: "button", onclick: async () => { await copyText(S.profile.code); snack("Ваш код скопирован", "ok"); } }, "Ваш код: ", el("b", { text: S.profile.code }))),
-      searchForm, resultsBox),
-  ];
-  if (incoming.length) sections.push(el("section", { class: "section" }, el("h2", { text: `Входящие заявки (${incoming.length})` }),
-    el("div", { class: "list" }, incoming.map(r => {
-      const p = prof(r.from);
-      return el("div", { class: "person" }, el("div", { class: "person-info" }, avatar(p), el("span", { class: "person-name", text: p.nick })),
-        el("div", { class: "row-wrap" },
-          el("button", { class: "btn primary sm", onclick: async () => { try { await B.acceptFriend(p.uid); snack(`${p.nick} теперь в друзьях`, "ok"); } catch (x) { snack(x.message); } }, text: "Принять" }),
-          el("button", { class: "btn soft sm", onclick: async () => { try { await B.removeFriend(p.uid); snack("Заявка отклонена"); } catch (x) { snack(x.message); } }, text: "Отклонить" })));
-    }))));
-  if (outgoing.length) sections.push(el("section", { class: "section" }, el("h2", { text: `Отправленные заявки (${outgoing.length})` }),
-    el("div", { class: "list" }, outgoing.map(r => {
-      const p = prof(r.to);
-      return el("div", { class: "person" }, el("div", { class: "person-info" }, avatar(p), el("span", { class: "person-name", text: p.nick })),
-        el("button", { class: "btn soft sm", onclick: async () => { try { await B.removeFriend(p.uid); snack("Заявка отменена"); } catch (x) { snack(x.message); } }, text: "Отменить" }));
-    }))));
+  const sections = [el("section", { class: "section" }, el("div", { class: "section-head" }, el("h2", { text: "Найти друга" }),
+    el("button", { class: "code", type: "button", onclick: async () => { await copyText(S.profile.code); snack("Ваш код скопирован", "ok"); } }, "Ваш код: ", el("b", { text: S.profile.code }))), searchForm, resultsBox)];
+  if (incoming.length) sections.push(el("section", { class: "section" }, el("h2", { text: `Входящие заявки (${incoming.length})` }), el("div", { class: "list" }, incoming.map(r => {
+    const p = prof(r.from); return el("div", { class: "person" }, el("div", { class: "person-info" }, avatar(p), el("span", { class: "person-name", text: p.nick })),
+      el("div", { class: "row-wrap" }, el("button", { class: "btn primary sm", onclick: async () => { try { await B.acceptFriend(p.uid); snack(`${p.nick} теперь в друзьях`, "ok"); } catch (x) { snack(x.message); } }, text: "Принять" }),
+        el("button", { class: "btn soft sm", onclick: async () => { try { await B.removeFriend(p.uid); snack("Заявка отклонена"); } catch (x) { snack(x.message); } }, text: "Отклонить" })));
+  }))));
+  if (outgoing.length) sections.push(el("section", { class: "section" }, el("h2", { text: `Отправленные заявки (${outgoing.length})` }), el("div", { class: "list" }, outgoing.map(r => {
+    const p = prof(r.to); return el("div", { class: "person" }, el("div", { class: "person-info" }, avatar(p), el("span", { class: "person-name", text: p.nick })),
+      el("button", { class: "btn soft sm", onclick: async () => { try { await B.removeFriend(p.uid); snack("Заявка отменена"); } catch (x) { snack(x.message); } }, text: "Отменить" }));
+  }))));
   sections.push(el("section", { class: "section" }, el("h2", { text: `Мои друзья (${friends.length})` }),
     friends.length ? el("div", { class: "list" }, friends.map(id => {
-      const p = prof(id);
-      return el("div", { class: "person" }, el("div", { class: "person-info" }, avatar(p),
-        el("div", null, el("div", { class: "person-name", text: p.nick }), el("div", { class: "hint", text: `Код: ${p.code}` }))),
+      const p = prof(id); return el("div", { class: "person" }, el("div", { class: "person-info" }, avatar(p), el("div", null, el("div", { class: "person-name", text: p.nick }), el("div", { class: "hint", text: `Код: ${p.code}` }))),
         el("button", { class: "btn danger sm", onclick: () => confirmRemoveFriend(p), text: "Удалить" }));
     })) : el("div", { class: "empty" }, el("h3", { text: "Список друзей пуст" }), el("p", { text: "Найдите друзей по нику или отправьте им свой 6-значный код." }))));
   return sections;
 }
 
-function confirmRemoveFriend(p){
-  modal("Удалить из друзей?", [el("p", { class: "muted", text: `${p.nick} перестанет видеть ваши открытые лобби.` })], "Удалить", async () => { await B.removeFriend(p.uid); snack("Удалён из друзей"); }, true);
-}
+function confirmRemoveFriend(p){ modal("Удалить из друзей?", [el("p", { class: "muted", text: `${p.nick} перестанет видеть ваши открытые лобби.` })], "Удалить", async () => { await B.removeFriend(p.uid); snack("Удалён из друзей"); }, true); }
 
 function viewProfile(){
   const p = S.profile;
@@ -1056,32 +902,25 @@ function viewProfile(){
 }
 
 function modal(title, body, okText, onOk, danger){
-  const err = el("p", { class: "err", role: "alert" });
-  const ok = el("button", { class: "btn " + (danger ? "danger" : "primary"), text: okText });
+  const err = el("p", { class: "err", role: "alert" }), ok = el("button", { class: "btn " + (danger ? "danger" : "primary"), text: okText });
   const dlg = el("dialog", { class: "dlg" }, el("h2", { text: title }), ...body, err,
     el("div", { class: "dlg-actions" }, el("button", { class: "btn ghost", onclick: () => dlg.close(), text: "Отмена" }), ok));
-  ok.addEventListener("click", async () => {
-    err.textContent = ""; ok.disabled = true;
-    try { await onOk(); dlg.close(); } catch (x) { err.textContent = x.message; ok.disabled = false; }
-  });
+  ok.addEventListener("click", async () => { err.textContent = ""; ok.disabled = true; try { await onOk(); dlg.close(); } catch (x) { err.textContent = x.message; ok.disabled = false; } });
   dlg.addEventListener("close", () => dlg.remove());
   document.body.append(dlg); dlg.showModal();
 }
 
 function openChangePassword(){
   const oldPw = pwField("Текущий пароль", "current-password"), newPw = pwField("Новый пароль", "new-password");
-  modal("Сменить пароль", [field("Текущий пароль", oldPw.node), field("Новый пароль", newPw.node),
-    el("p", { class: "hint", text: "Не короче 8 символов, с буквами и цифрами." })], "Сменить", async () => {
-    const c = pwChecks(newPw.input.value);
-    if (!(c.len && c.letter && c.digit)) throw new Error("Новый пароль: не короче 8 символов, с буквами и цифрами.");
+  modal("Сменить пароль", [field("Текущий пароль", oldPw.node), field("Новый пароль", newPw.node), el("p", { class: "hint", text: "Не короче 8 символов, с буквами и цифрами." })], "Сменить", async () => {
+    const c = pwChecks(newPw.input.value); if (!(c.len && c.letter && c.digit)) throw new Error("Новый пароль: не короче 8 символов, с буквами и цифрами.");
     await B.changePassword(oldPw.input.value, newPw.input.value); snack("Пароль изменён", "ok");
   });
 }
 
 function openDelete(){
   const pw = pwField("Пароль", "current-password");
-  modal("Удалить аккаунт?", [el("p", { class: "muted", text: "Профиль и все ваши данные удалятся навсегда. Это нельзя отменить." }),
-    field("Введите пароль для подтверждения", pw.node)], "Удалить навсегда", async () => {
+  modal("Удалить аккаунт?", [el("p", { class: "muted", text: "Профиль и все ваши данные удалятся навсегда. Это нельзя отменить." }), field("Введите пароль для подтверждения", pw.node)], "Удалить навсегда", async () => {
     await B.deleteAccount(pw.input.value); snack("Аккаунт удалён");
   }, true);
 }

@@ -1,4 +1,4 @@
-/* Kinnect — оформление (день 7: чат лобби, стикеры, смайлы, реакции, ответы, таймкоды) */
+/* Kinnect — оформление (день 8: режим «сайт целиком / только плеер») */
 :root{
   --brand:#FF2401; --navy:#031F27; --stage:#061217;
   --bg:#F7EEEC; --bg-2:#F1E4E1; --surface:#fff;
@@ -46,6 +46,10 @@ p{margin:0}
 .row{display:flex;align-items:center;gap:10px}
 .row-wrap{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
 .row-between{display:flex;justify-content:space-between;align-items:center;gap:12px}
+.opt{display:flex;align-items:flex-start;gap:10px;padding:10px 12px;border-radius:var(--r-s);background:var(--bg-2);cursor:pointer;font-size:13px}
+.opt input{width:18px;height:18px;accent-color:var(--brand);flex:none;margin-top:2px}
+.opt b{display:block;font-size:14px}
+.opt small{color:var(--muted);display:block;margin-top:2px}
 form{display:grid;gap:14px}
 .rules{list-style:none;margin:2px 0 0;padding:0;display:flex;flex-wrap:wrap;gap:6px 14px;font-size:13px;color:var(--muted)}
 .rules li::before{content:"○ "}
@@ -118,12 +122,12 @@ form{display:grid;gap:14px}
 .pick-row{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 10px;border-radius:var(--r-s);background:var(--bg-2);cursor:pointer}
 .pick-row input{width:18px;height:18px;accent-color:var(--brand)}
 
-/* ---------- лобби, плеер и боковая панель ---------- */
 .lobby-head{background:var(--surface);border-bottom:1px solid var(--line);padding:12px 20px;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
 .lobby-body{width:min(1320px,100%);margin:0 auto;padding:20px;display:grid;grid-template-columns:1fr 360px;gap:18px;flex:1;align-items:start}
 .stage-col{display:grid;gap:12px}
 .stage{position:relative;background:var(--stage);color:#EEF2F0;border-radius:var(--r-m);aspect-ratio:16/9;overflow:hidden}
-.stage video,.stage #embed,.stage iframe,.site-webview{position:absolute;inset:0;width:100%;height:100%;border:0;background:#000}
+.stage video,.stage #embed,.stage iframe,.site-webview,.site-iframe{position:absolute;inset:0;width:100%;height:100%;border:0;background:#000}
+.web-wait{position:absolute;inset:0;display:grid;place-content:center;gap:6px;text-align:center;background:#061217;color:#EEF2F0;z-index:3;font-size:15px}
 .stage-over{position:absolute;inset:0;display:grid;place-items:center;padding:24px;text-align:center;background:radial-gradient(circle at 50% 35%,#0C2630,#061217);z-index:2}
 .stage-over[hidden]{display:none}
 .stage-inner{max-width:440px;display:grid;gap:12px;justify-items:center}
@@ -145,7 +149,6 @@ form{display:grid;gap:14px}
 .detect{font-size:13px;color:var(--muted);min-height:20px}
 .detect.ok{color:var(--ok);font-weight:600}
 
-/* ---------- чат и участники ---------- */
 .side-panel{background:var(--surface);border-radius:var(--r-m);box-shadow:var(--shadow-sm);padding:14px;display:flex;flex-direction:column;gap:12px;height:620px;position:relative}
 .side-scroll{flex:1;overflow-y:auto;display:flex;flex-direction:column;gap:10px;padding-right:2px}
 .member-row{display:flex;align-items:center;justify-content:space-between;gap:10px}
