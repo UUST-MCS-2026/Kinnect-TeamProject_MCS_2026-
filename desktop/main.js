@@ -1,10 +1,11 @@
 /*
- * Kinnect для компьютера (Electron) — день 6.
- * Встроенный браузер на базе <webview> для поиска видео, экран без интернета (offline.html)
- * и меню приложения. Подключение режима «сайт целиком» с синхронизацией добавится на дне 8.
+ * Kinnect для компьютера (Electron) — день 8.
+ * Подключён режим «сайт целиком / только плеер»:
+ * - для плеера сайта в <webview> подставляется desktop/site-preload.js во все кадры страницы;
+ * - главный процесс выбирает кадр с самым крупным видео (activeFrames) и передаёт события/команды между сайтом и окном Kinnect.
  */
 "use strict";
-const { app, BrowserWindow, Menu, shell, ipcMain } = require("electron");
+const { app, BrowserWindow, Menu, shell, ipcMain, webContents, webFrameMain } = require("electron");
 const path = require("path");
 const pkg = require("../package.json");
 
@@ -12,13 +13,12 @@ const START_URL = process.env.LOZHA_URL || pkg.lozhaUrl;
 const HOME = new URL(START_URL).host;
 
 app.setName("Kinnect");
-// Убираем упоминание Electron/Kinnect из User-Agent, чтобы видеосайты принимали окно за обычный Chrome
 app.userAgentFallback = app.userAgentFallback.replace(/\s(?:Electron|Kinnect|Lozha)\/\S+/g, "");
-// Разрешаем совместный запуск видео без дополнительного клика пользователя
 app.commandLine.appendSwitch("autoplay-policy", "no-user-gesture-required");
 
 let win = null;
-const attachQueue = [];   // признак встроенного браузера для подключаемых <webview>
+const activeFrames = new Map(); // guestId → { pid, rid, area, seen } — кадр с главным видео
+const attachQueue = [];         // признак «это обычный встроенный браузер (не плеер)»
 const browseGuests = new Set();
 
 function createWindow(){
@@ -33,23 +33,27 @@ function createWindow(){
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
-      webviewTag: true, // включает <webview> для встроенного браузера
+      webviewTag: true,
     },
   });
 
-  // Жёсткая проверка безопасности каждого <webview> перед его созданием
+  // Безопасная настройка каждого <webview>: обычный браузер (lozhaBrowse) или плеер сайта с site-preload.js
   win.webContents.on("will-attach-webview", (e, wp, params) => {
     if (!/^https?:\/\//i.test(params.src || "")) { e.preventDefault(); return; }
     delete wp.preloadURL;
     const isBrowse = /lozhaBrowse/.test(params.webpreferences || "") || !!wp.lozhaBrowse;
     attachQueue.push(isBrowse);
-    delete wp.preload;
-    delete wp.lozhaBrowse;
     if (isBrowse) {
+      delete wp.preload;
+      delete wp.lozhaBrowse;
       params.allowpopups = true;
       wp.disablePopups = false;
+    } else {
+      // скрипт синхронизации и режима «только плеер» внедряется в каждый кадр сайта (включая вложенные <iframe>)
+      wp.preload = path.join(__dirname, "site-preload.js");
     }
     wp.nodeIntegration = false;
+    wp.nodeIntegrationInSubFrames = !isBrowse; // Node.js сайту не даётся — только preload в subframes
     wp.contextIsolation = true;
     wp.sandbox = true;
     wp.webSecurity = true;
@@ -107,7 +111,7 @@ function createWindow(){
   ]));
 }
 
-// Внутри встроенного браузера ссылки «в новой вкладке» открываем в этом же окне, всплывающую рекламу блокируем
+/* ---------- синхронизация и режим «только плеер» для сайтов в <webview> ---------- */
 app.on("web-contents-created", (_e, wc) => {
   if (wc.getType() !== "webview") return;
   wc.setWindowOpenHandler(({ url, disposition }) => {
@@ -116,16 +120,36 @@ app.on("web-contents-created", (_e, wc) => {
     }
     return { action: "deny" };
   });
-  wc.on("destroyed", () => browseGuests.delete(wc.id));
+  wc.on("did-start-navigation", (_ev, _url, _inPlace, isMain) => { if (isMain) activeFrames.delete(wc.id); });
+  wc.on("destroyed", () => { browseGuests.delete(wc.id); activeFrames.delete(wc.id); });
+});
+
+// Событие от site-preload.js из одного из кадров сайта → выбираем кадр с самым крупным видео
+ipcMain.on("lozha-site", (e, json) => {
+  const guest = e.sender;
+  if (!guest || guest.getType() !== "webview" || !guest.hostWebContents) return;
+  let m; try { m = JSON.parse(json); } catch { return; }
+  const f = e.senderFrame; if (!f) return;
+  const a = activeFrames.get(guest.id), now = Date.now(), area = Number(m.area) || 0;
+  const same = a && a.pid === f.processId && a.rid === f.routingId;
+  if (!same && a && !(area > a.area * 1.2 || now - a.seen > 3000)) return;
+  activeFrames.set(guest.id, { pid: f.processId, rid: f.routingId, area, seen: now });
+  guest.hostWebContents.send("lozha-site-event", guest.id, m);
+});
+
+// Команда из окна Kinnect (play / pause / seek / rate / focus) → в активный кадр сайта
+ipcMain.on("lozha-site-cmd", (e, guestId, cmd) => {
+  const guest = webContents.fromId(Number(guestId));
+  if (!guest || guest.hostWebContents !== e.sender) return;
+  const a = activeFrames.get(guest.id);
+  if (!a) return;
+  const f = webFrameMain.fromId(a.pid, a.rid);
+  if (f) try { f.send("lozha-cmd", JSON.stringify(cmd)); } catch {}
 });
 
 ipcMain.on("lozha:retry", () => { if (win) win.loadURL(START_URL); });
 ipcMain.on("lozha:focus", e => {
-  if (win && e.sender === win.webContents) {
-    if (win.isMinimized()) win.restore();
-    win.show();
-    win.focus();
-  }
+  if (win && e.sender === win.webContents) { if (win.isMinimized()) win.restore(); win.show(); win.focus(); }
 });
 
 if (!app.requestSingleInstanceLock()) app.quit();
