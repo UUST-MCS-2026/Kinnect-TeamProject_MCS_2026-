@@ -34,3 +34,8 @@ android {
         targetCompatibility JavaVersion.VERSION_17
     }
 }
+
+dependencies {
+    // WebViewCompat.addWebMessageListener — безопасный канал связи «сайт Kinnect ↔ Android»
+    implementation "androidx.webkit:webkit:1.12.1"
+}
