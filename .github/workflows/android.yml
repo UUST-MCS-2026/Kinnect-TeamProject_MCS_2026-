@@ -1,0 +1,80 @@
+# Автосборка Android-приложения Kinnect.
+# Запуск: вкладка Actions → «Собрать Android» → Run workflow,
+# или отправьте тег вида v0.1.0 — тогда APK автоматически попадёт в Releases.
+name: Собрать Android
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  android:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Скачать код репозитория
+        uses: actions/checkout@v4
+
+      - name: Установить Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Определить адрес сайта Kinnect
+        shell: bash
+        run: |
+          URL="https://kinnect-tv.web.app/"
+          if [ -f public/firebase-config.js ]; then
+            PROJECT_ID=$(grep -oE 'projectId:[[:space:]]*"[^"]+"' public/firebase-config.js | sed -E 's/.*"([^"]+)"/\1/' || true)
+            if [ -n "$PROJECT_ID" ]; then
+              echo "Проект Firebase: $PROJECT_ID"
+            fi
+          fi
+          echo "LOZHA_URL=$URL" >> "$GITHUB_ENV"
+          echo "Адрес сайта: $URL"
+
+      - name: Проверить Android SDK
+        run: |
+          test -d "$ANDROID_HOME" || { echo "::error::Android SDK не найден"; exit 1; }
+          ls "$ANDROID_HOME/platforms" || true
+
+      - name: Установить Gradle 8.10.2
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/gradle.zip" https://services.gradle.org/distributions/gradle-8.10.2-bin.zip
+          unzip -q "$RUNNER_TEMP/gradle.zip" -d "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/gradle-8.10.2/bin" >> "$GITHUB_PATH"
+
+      - name: Собрать отладочный APK
+        working-directory: android
+        run: |
+          if [ "$GITHUB_REF_TYPE" = "tag" ]; then
+            VERSION_NAME="${GITHUB_REF_NAME#v}"
+          else
+            VERSION_NAME="0.1.${GITHUB_RUN_NUMBER}"
+          fi
+          echo "Собираю Kinnect Android $VERSION_NAME"
+          gradle --no-daemon --stacktrace assembleDebug
+          mkdir -p ../android-out
+          find app/build/outputs/apk/debug -name "*.apk" -exec cp {} "../android-out/Kinnect-${VERSION_NAME}-debug.apk" \;
+          ls -lh ../android-out
+
+      - name: Сохранить APK в артефактах сборки
+        uses: actions/upload-artifact@v4
+        with:
+          name: Kinnect-Android
+          path: android-out/*.apk
+          if-no-files-found: error
+
+      - name: Выложить APK в Releases (по тегу v*)
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
+            --title "Kinnect $GITHUB_REF_NAME" \
+            --notes "Автосборка Kinnect $GITHUB_REF_NAME" || true
+          gh release upload "$GITHUB_REF_NAME" android-out/*.apk --repo "$GITHUB_REPOSITORY" --clobber

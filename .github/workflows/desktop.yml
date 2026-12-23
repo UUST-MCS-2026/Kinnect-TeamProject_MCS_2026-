@@ -1,0 +1,59 @@
+# Автосборка программы Kinnect для Windows, macOS и Linux (Electron).
+# Запуск: вкладка Actions → «Собрать программу для компьютера» → Run workflow,
+# или отправьте тег вида v0.1.0 — тогда установщики появятся на странице Releases.
+name: Собрать программу для компьютера
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Скачать код репозитория
+        uses: actions/checkout@v4
+
+      - name: Установить Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Установить зависимости
+        run: npm install
+
+      - name: Собрать установщик
+        run: npm run dist
+        env:
+          # сборка без платного сертификата подписи разработчика
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+
+      - name: Сохранить сборку в артефактах
+        uses: actions/upload-artifact@v4
+        with:
+          name: Kinnect-${{ runner.os }}
+          path: |
+            dist/*.exe
+            dist/*.dmg
+            dist/*.AppImage
+          if-no-files-found: error
+
+      - name: Выложить в Releases (по тегу v*)
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
+            --title "Kinnect $GITHUB_REF_NAME" \
+            --notes "Автосборка Kinnect $GITHUB_REF_NAME" || true
+          shopt -s nullglob
+          gh release upload "$GITHUB_REF_NAME" dist/*.exe dist/*.dmg dist/*.AppImage --repo "$GITHUB_REPOSITORY" --clobber
