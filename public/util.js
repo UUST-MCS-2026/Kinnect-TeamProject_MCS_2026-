@@ -44,3 +44,32 @@ export function plural(n, one, few, many){
   if (b >= 2 && b <= 4) return `${n} ${few}`;
   return `${n} ${many}`;
 }
+
+/** Секунды в строку «12:34» или «1:02:03» */
+export function fmt(sec){
+  sec = Math.max(0, Math.floor(sec || 0));
+  const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60;
+  const pad = n => String(n).padStart(2, "0");
+  return h ? `${h}:${pad(m)}:${pad(s)}` : `${m}:${pad(s)}`;
+}
+
+/** Размер файла в МБ / ГБ */
+export function mb(bytes){
+  if (!bytes) return "";
+  if (bytes >= 1024 ** 3) return (bytes / 1024 ** 3).toFixed(2) + " ГБ";
+  return (bytes / 1024 ** 2).toFixed(1) + " МБ";
+}
+
+/** Короткий случайный идентификатор (для вкладки или элемента) */
+export function rid(len = 6){
+  const abc = "abcdefghijklmnopqrstuvwxyz0123456789";
+  return Array.from(crypto.getRandomValues(new Uint8Array(len)), b => abc[b % abc.length]).join("");
+}
+
+/** Ключ видео по названию и серии (нужен для сопоставления копий файла и сохранения прогресса) */
+export function videoKey(v){
+  const raw = `${(v.title || "").trim().toLowerCase()}|${(v.episode || "").trim().toLowerCase()}`;
+  let h = 2166136261;
+  for (let i = 0; i < raw.length; i++) { h ^= raw.charCodeAt(i); h = Math.imul(h, 16777619); }
+  return "v" + (h >>> 0).toString(36);
+}
