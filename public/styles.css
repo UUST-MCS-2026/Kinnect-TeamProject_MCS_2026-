@@ -1,4 +1,4 @@
-/* Kinnect — оформление (день 8: режим «сайт целиком / только плеер») */
+/* Kinnect — оформление (день 9: полный экран с чатом и тостами, блок «Продолжить просмотр», адаптив) */
 :root{
   --brand:#FF2401; --navy:#031F27; --stage:#061217;
   --bg:#F7EEEC; --bg-2:#F1E4E1; --surface:#fff;
@@ -17,6 +17,7 @@ html,body{margin:0;min-height:100%;background:var(--bg);color:var(--ink);font:15
 h1,h2,h3{margin:0;letter-spacing:-.02em;line-height:1.25}
 h1{font-size:26px} h2{font-size:20px} h3{font-size:16px}
 p{margin:0}
+kbd{font:600 12px ui-monospace,Consolas,monospace;background:var(--bg-2);border:1px solid var(--line);border-radius:6px;padding:2px 6px}
 .muted{color:var(--muted)}
 .hint{color:var(--muted);font-size:13px}
 .hint.good{color:var(--ok)} .hint.bad{color:var(--bad)}
@@ -106,6 +107,8 @@ form{display:grid;gap:14px}
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:14px}
 .tile{background:var(--surface);border-radius:var(--r-m);box-shadow:var(--shadow-sm);padding:18px;display:grid;gap:12px}
 .tile.invite{border:1.5px solid rgba(255,36,1,.35)}
+.prog-bar{height:6px;border-radius:999px;background:var(--bg-2);overflow:hidden}
+.prog-fill{height:100%;background:var(--brand);border-radius:999px}
 .chip{display:inline-flex;align-items:center;gap:4px;font-size:12px;font-weight:600;padding:4px 10px;border-radius:999px;background:var(--bg-2);color:var(--muted)}
 .chip.open{background:rgba(21,156,98,.12);color:var(--ok)}
 .chip.host{background:rgba(255,36,1,.12);color:var(--brand)}
@@ -136,9 +139,25 @@ form{display:grid;gap:14px}
 .pill{position:absolute;top:12px;left:50%;transform:translateX(-50%);z-index:4;background:rgba(3,31,39,.92);color:#fff;padding:8px 14px;border-radius:999px;display:flex;align-items:center;gap:10px;font-size:13px;box-shadow:var(--shadow-sm);max-width:calc(100% - 24px)}
 .pill[hidden]{display:none}
 
+/* тосты новых сообщений поверх видео в полноэкранном режиме */
+.fs-toasts{position:absolute;left:16px;bottom:18px;z-index:6;display:grid;gap:6px;max-width:min(360px,calc(100% - 32px));pointer-events:none}
+.fs-toast{background:rgba(3,31,39,.84);color:#fff;padding:8px 12px;border-radius:12px;font-size:13px;backdrop-filter:blur(6px)}
+
+/* полноэкранный режим лобби (BUG-02) */
+.shell.lobby-fs{background:#000;height:100vh;overflow:hidden}
+.shell.lobby-fs .lobby-head{background:rgba(3,31,39,.88);color:#fff;border-bottom-color:rgba(255,255,255,.12);padding:8px 14px}
+.shell.lobby-fs .lobby-body{max-width:none;width:100%;height:calc(100vh - 54px);padding:0;gap:0;grid-template-columns:1fr 340px;align-items:stretch}
+.shell.lobby-fs.chat-hidden .lobby-body{grid-template-columns:1fr}
+.shell.lobby-fs.chat-hidden .side-panel{display:none}
+.shell.lobby-fs .stage-col{display:flex;flex-direction:column;gap:0;height:100%}
+.shell.lobby-fs .stage{flex:1;aspect-ratio:auto;border-radius:0}
+.shell.lobby-fs .sync-bar{border-radius:0;background:rgba(6,18,23,.95);color:#EEF2F0;box-shadow:none;padding:8px 14px}
+.shell.lobby-fs .video-bar{display:none}
+.shell.lobby-fs .side-panel{height:100%;border-radius:0;box-shadow:none;border-left:1px solid var(--line)}
+
 .sync-bar{background:var(--surface);border-radius:var(--r-m);box-shadow:var(--shadow-sm);padding:12px 16px;display:grid;gap:10px}
-.sync-controls{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
-.seek-wrap{display:flex;align-items:center;gap:10px;flex:1;min-width:200px}
+.sync-controls{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.seek-wrap{display:flex;align-items:center;gap:10px;flex:1;min-width:180px}
 .seek{flex:1;accent-color:var(--brand);cursor:pointer}
 .time-txt{font-size:13px;font-variant-numeric:tabular-nums;color:var(--muted);white-space:nowrap}
 .sync-status{font-size:12px;color:var(--muted);display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
@@ -198,6 +217,9 @@ form{display:grid;gap:14px}
 .rp-act:hover{background:var(--bg-2)}
 .rp-act.danger{color:var(--bad)}
 
+.keys-table{display:grid;gap:8px;font-size:14px}
+.keys-row{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:6px 0;border-bottom:1px solid var(--line)}
+
 .browser-overlay{position:fixed;inset:0;z-index:30;background:var(--surface);display:flex;flex-direction:column}
 .browser-bar{display:flex;align-items:center;gap:8px;padding:10px 12px;border-bottom:1px solid var(--line);background:var(--surface)}
 .browser-bar .input{padding:8px 12px;font-size:14px}
@@ -221,8 +243,11 @@ form{display:grid;gap:14px}
   .topbar .nav{display:none}
   .topbar{padding:12px 16px}
   .page{padding:18px 14px 92px;gap:22px}
-  .lobby-body{grid-template-columns:1fr;padding:14px 14px 32px}
-  .side-panel{height:480px}
+  .lobby-head{padding:10px 12px;gap:8px}
+  .lobby-head .btn.sm{padding:6px 10px;font-size:12px}
+  .lobby-body{grid-template-columns:1fr;padding:12px 12px 28px;gap:12px}
+  .sync-bar{padding:10px 12px}
+  .side-panel{height:440px}
   .bottom-nav{position:fixed;left:0;right:0;bottom:0;z-index:10;background:var(--surface);border-top:1px solid var(--line);display:grid;grid-template-columns:repeat(3,1fr);padding:6px 8px calc(6px + env(safe-area-inset-bottom))}
   .bottom-nav button{border:0;background:transparent;color:var(--muted);font:600 12px var(--font);padding:8px 4px;border-radius:12px;display:grid;justify-items:center;gap:2px;cursor:pointer;position:relative}
   .bottom-nav button[aria-current="page"]{color:var(--brand)}

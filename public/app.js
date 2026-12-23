@@ -1,9 +1,8 @@
 /*
- * Kinnect — интерфейс (день 8).
- * Добавлена поддержка режима «сайт целиком / только плеер»:
- * - в диалоге «Что смотрим?» появилась галочка «Открыть сайт целиком в Kinnect» (включается сама для обычных сайтов);
- * - Android открывает сайт в SitePlayer, Electron — в DesktopSitePlayer, браузер — в ProxySitePlayer (Cloudflare);
- * - кнопка переключения «Только плеер / Вся страница» вызывает player.setFocus(on).
+ * Kinnect — интерфейс (день 9).
+ * Полноэкранный режим с чатом и всплывающими тостами, горячие клавиши (Пробел/K, стрелки, J/L, F, M, C, ?),
+ * запоминание прогресса просмотра («Продолжить просмотр» и плашка «Продолжить с MM:SS?»),
+ * а также исправления всех дефектов BUG-01..BUG-07 из отчёта дня 7.
  */
 import { $, el, snack, copyText, plural, fmt, mb, rid, videoKey } from "./util.js";
 import * as B from "./backend.js";
@@ -30,26 +29,32 @@ const canBrowse = () => browserSupported(proxyReady() ? proxyBase : "");
 
 const S = {
   user: null, profile: null, clientId: rid(8), view: "", tab: "lobbies",
-  friendReqs: [], lobbies: [], profiles: new Map(), localFiles: new Map(),
+  friendReqs: [], lobbies: [], progress: new Map(), profiles: new Map(), localFiles: new Map(),
   lobbyId: null, lobby: null, unsubs: [],
   pendingLobbyId: new URLSearchParams(location.search).get("lobby") || "",
 };
 
 const L = {
   mounted: false, player: null, srcKey: null, videoEl: null, focusOnly: true,
-  peers: [], messages: [], sideTab: "chat", unread: 0, lastMsgCount: 0,
+  fullscreen: false, chatHidden: false, resumeShownFor: "", touchedAt: 0,
+  peers: [], messages: [], sideTab: "chat", unread: 0, lastMsgId: "",
   replyTo: null, editingMsg: null, pickerOpen: false,
-  unsubs: [], presenceTimer: 0, driftTimer: 0, uiTimer: 0, browser: null,
+  unsubs: [], presenceTimer: 0, driftTimer: 0, uiTimer: 0, progTimer: 0, browser: null,
   lastRev: "", ignorePlay: false, ignorePause: false, ignoreSeek: false, ignoreRate: false, seekingUi: false,
 };
 
 B.init(onUser);
-window.addEventListener("pagehide", () => { if (S.lobbyId) B.clearPresence(S.lobbyId); });
+window.addEventListener("pagehide", () => { saveMyProgress(); if (S.lobbyId) B.clearPresence(S.lobbyId); });
 document.addEventListener("visibilitychange", () => {
-  if (S.view === "lobby" && S.lobbyId) { sendMyPresence(); if (!document.hidden) applyState(false); }
+  if (S.view === "lobby" && S.lobbyId) { sendMyPresence(); if (document.hidden) saveMyProgress(); else applyState(false); }
 });
+document.addEventListener("fullscreenchange", () => {
+  L.fullscreen = !!document.fullscreenElement;
+  syncFullscreenClass();
+});
+document.addEventListener("keydown", onGlobalKey);
 
-function stopRealtime(){ closeLobbyRuntime(); S.unsubs.forEach(f => f()); S.unsubs = []; S.friendReqs = []; S.lobbies = []; }
+function stopRealtime(){ closeLobbyRuntime(); S.unsubs.forEach(f => f()); S.unsubs = []; S.friendReqs = []; S.lobbies = []; S.progress = new Map(); }
 
 async function onUser(u){
   stopRealtime(); S.user = u;
@@ -67,6 +72,7 @@ function startRealtime(){
   S.unsubs.push(
     B.watchFriendReqs(async list => { S.friendReqs = list; await warmProfiles(list.flatMap(r => r.members || [])); if (S.view === "app") renderApp(); }),
     B.watchLobbies(async list => { S.lobbies = list; await warmProfiles(list.flatMap(l => [l.host, ...(l.memberIds || [])])); if (S.view === "app") renderApp(); }),
+    B.watchProgress(map => { S.progress = map; if (S.view === "app" && S.tab === "lobbies") renderApp(); }),
   );
 }
 
@@ -165,7 +171,7 @@ function paintAuth(title, sub, tabs, form, focus){
         el("ul", null,
           el("li", { text: "Общая пауза и перемотка — на одной секунде у всех" }),
           el("li", { text: "YouTube, Rutube, VK Видео, любые сайты и свои файлы" }),
-          el("li", { text: "Чат рядом с плеером, стикеры, реакции и таймкоды" }))),
+          el("li", { text: "Чат рядом с плеером, стикеры, реакции, таймкоды и прогресс" }))),
       el("p", { class: "small", text: "Работает в браузере, на Android и на компьютере" })),
     el("main", { class: "auth-side" }, el("div", { class: "card" },
       el("div", { class: "brand mobile", text: "Kinnect" }), tabs, el("h2", { text: title }), el("p", { class: "muted", text: sub }), form))));
@@ -223,7 +229,7 @@ function renderOnboarding(existing){
     existing ? el("button", { class: "link", onclick: () => { S.tab = "profile"; renderApp(); }, text: "← Назад" }) : null)));
 }
 
-/* ================= главная оболочка ================= */
+/* ================= главная оболочка и «Продолжить просмотр» ================= */
 function renderApp(){
   closeLobbyRuntime(); S.view = "app";
   if (location.search.includes("lobby=")) history.replaceState(null, "", "/");
@@ -245,7 +251,23 @@ function viewLobbies(){
   const invites = S.lobbies.filter(l => !l.memberIds.includes(me) && l.invitedIds.includes(me));
   const mine = S.lobbies.filter(l => l.memberIds.includes(me));
   const openFriends = S.lobbies.filter(l => !l.memberIds.includes(me) && !l.invitedIds.includes(me) && l.visibility === "open" && friendsSet.has(l.host));
+  const resume = [...S.progress.values()].filter(p => !p.hidden && !p.done && p.pos >= 15).sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 6);
+
   const sections = [];
+  if (resume.length) {
+    sections.push(el("section", { class: "section" },
+      el("div", { class: "section-head" }, el("h2", { text: "Продолжить просмотр" })),
+      el("div", { class: "grid" }, resume.map(item => {
+        const pct = item.duration > 0 ? Math.min(100, Math.round(item.pos / item.duration * 100)) : 0;
+        const hasLobby = item.lobbyId && S.lobbies.some(l => l.id === item.lobbyId);
+        return el("article", { class: "tile" },
+          el("div", { class: "row-between" }, el("h3", { text: item.title + (item.episode ? " · " + item.episode : "") }),
+            el("button", { type: "button", class: "btn ghost sm", title: "Скрыть", onclick: () => B.hideProgress(item.key, true).catch(x => snack(x.message)), text: "✕" })),
+          el("p", { class: "hint", text: `Остановились на ${fmt(item.pos)}${item.duration ? " из " + fmt(item.duration) : ""}` }),
+          item.duration > 0 ? el("div", { class: "prog-bar" }, el("div", { class: "prog-fill", style: `width:${pct}%` })) : null,
+          hasLobby ? el("button", { class: "btn soft sm", onclick: () => openLobby(item.lobbyId), text: "Открыть лобби" }) : null);
+      }))));
+  }
   if (invites.length) sections.push(el("section", { class: "section" }, el("div", { class: "section-head" }, el("h2", { text: `Приглашения (${invites.length})` })), el("div", { class: "grid" }, invites.map(l => lobbyTile(l, "invite")))));
   sections.push(el("section", { class: "section" },
     el("div", { class: "section-head" }, el("h2", { text: "Мои лобби" }), el("button", { class: "btn soft sm", onclick: openCreateLobby, text: "+ Новое лобби" })),
@@ -310,6 +332,115 @@ function openInviteModal(lobby){
   });
 }
 
+/* ================= полноэкранный режим, тосты и горячие клавиши ================= */
+function syncFullscreenClass(){
+  const sh = $("#lobbyShell");
+  if (!sh) return;
+  sh.classList.toggle("lobby-fs", L.fullscreen);
+  sh.classList.toggle("chat-hidden", L.fullscreen && L.chatHidden);
+  const fsBtn = $("#fsBtn");
+  if (fsBtn) fsBtn.textContent = L.fullscreen ? "🗗 Выйти" : "⛶ Весь экран";
+  const chatToggle = $("#fsChatBtn");
+  if (chatToggle) chatToggle.hidden = !L.fullscreen;
+}
+
+function toggleFullscreen(){
+  if (L.player && L.player.fullscreen) {
+    L.fullscreen = !L.fullscreen;
+    L.player.fullscreen(L.fullscreen);
+    syncFullscreenClass();
+    return;
+  }
+  const sh = $("#lobbyShell");
+  if (!sh) return;
+  if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+  else sh.requestFullscreen ? sh.requestFullscreen().catch(() => { L.fullscreen = !L.fullscreen; syncFullscreenClass(); }) : (L.fullscreen = !L.fullscreen, syncFullscreenClass());
+}
+
+function pushFsToast(who, text){
+  if (!L.fullscreen) return;
+  if (L.player && L.player.toast) return L.player.toast(who, text);
+  if (!L.chatHidden) return;
+  const box = $("#fsToasts"); if (!box) return;
+  const t = el("div", { class: "fs-toast" }, el("b", { text: who + ": " }), text);
+  box.append(t);
+  setTimeout(() => t.remove(), 4500);
+}
+
+/** Глобальные горячие клавиши в лобби (BUG-05) — не перехватываются при наборе в полях ввода */
+function onGlobalKey(e){
+  if (S.view !== "lobby" || !L.mounted || L.browser || document.querySelector("dialog[open]")) return;
+  const tag = (e.target && e.target.tagName) || "";
+  if (/^(INPUT|TEXTAREA|SELECT)$/.test(tag) || (e.target && e.target.isContentEditable)) return;
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+
+  const p = L.player;
+  const k = e.key.toLowerCase();
+  if (e.code === "Space" || k === "k" || k === "л") {
+    if (!p || !p.ready) return;
+    e.preventDefault();
+    if (p.paused) { L.ignorePlay = true; Promise.resolve(p.play()).catch(() => {}); pushMyState("play", { playing: true }); }
+    else { L.ignorePause = true; p.pause(); pushMyState("pause", { playing: false }); }
+  } else if (e.key === "ArrowLeft" || k === "j" || k === "о") {
+    if (!p || !p.ready) return;
+    e.preventDefault();
+    const step = e.key === "ArrowLeft" ? (e.shiftKey ? 15 : 5) : 10;
+    seekAllTo(Math.max(0, (p.currentTime || 0) - step));
+  } else if (e.key === "ArrowRight" || k === "l" || k === "д") {
+    if (!p || !p.ready) return;
+    e.preventDefault();
+    const step = e.key === "ArrowRight" ? (e.shiftKey ? 15 : 5) : 10;
+    const max = p.duration || 1e9;
+    seekAllTo(Math.min(max, (p.currentTime || 0) + step));
+  } else if (k === "f" || k === "а") {
+    e.preventDefault(); toggleFullscreen();
+  } else if (k === "c" || k === "с") {
+    if (L.fullscreen) { e.preventDefault(); L.chatHidden = !L.chatHidden; syncFullscreenClass(); }
+  } else if (k === "m" || k === "ь") {
+    if (L.videoEl && !L.videoEl.hidden) { e.preventDefault(); L.videoEl.muted = !L.videoEl.muted; snack(L.videoEl.muted ? "Звук выключен" : "Звук включён"); }
+  } else if (e.key === "?") {
+    e.preventDefault(); openShortcutsModal();
+  }
+}
+
+function openShortcutsModal(){
+  const items = [
+    ["Пробел / K", "Пуск / пауза у всех"],
+    ["← / →", "Перемотка на ±5 с (с Shift — ±15 с)"],
+    ["J / L", "Перемотка на ±10 с"],
+    ["F", "Полноэкранный режим"],
+    ["C", "Показать / скрыть чат в полном экране"],
+    ["M", "Выключить / включить звук"],
+    ["?", "Открыть эту подсказку"],
+  ];
+  modal("Горячие клавиши", [
+    el("div", { class: "keys-table" }, items.map(([k, d]) =>
+      el("div", { class: "keys-row" }, el("span", { text: d }), el("kbd", { text: k })))),
+  ], "Понятно", async () => {});
+}
+
+/* ================= сохранение прогресса просмотра (BUG-06) ================= */
+function saveMyProgress(){
+  const l = S.lobby, p = L.player;
+  if (!l || !l.video || !l.video.key || !p || !p.ready) return;
+  const pos = Math.floor(p.currentTime || 0);
+  if (pos < 10) return;
+  const dur = Math.floor(p.duration || l.video.duration || 0);
+  const done = dur > 120 && dur - pos < 60;
+  B.saveProgress(l.video.key, { pos, duration: dur, title: l.video.title, episode: l.video.episode || "", done, lobbyId: l.id });
+}
+
+function maybeOfferResume(){
+  const l = S.lobby, p = L.player;
+  if (!l || !l.video || !l.video.key || !p || !p.ready || !canControl(l)) return;
+  if (L.resumeShownFor === l.video.key) return;
+  const saved = S.progress.get(l.video.key);
+  if (!saved || saved.done || saved.pos < 20) return;
+  if ((p.currentTime || 0) > 20) return;
+  L.resumeShownFor = l.video.key;
+  showPill(`Вы остановились на ${fmt(saved.pos)}.`, `Продолжить с ${fmt(saved.pos)}`, () => seekAllTo(saved.pos));
+}
+
 /* ================= синхронизация ================= */
 function expected(st){ return !st ? 0 : Math.max(0, (st.pos || 0) + (st.playing && st.at ? (B.serverNow() - st.at) / 1000 * (st.rate || 1) : 0)); }
 function showPill(text, btnText, onBtn){
@@ -350,6 +481,7 @@ async function pushMyState(kind, custom = {}){
   L.lastRev = rev;
   l.state = { playing, pos, rate, at: B.serverNow(), by: S.clientId, uid: S.user.uid, kind, rev };
   paintSyncUi();
+  if (!playing) saveMyProgress();
   try { await B.pushState(l.id, { playing, pos, rate, clientId: S.clientId, kind, rev }); sendMyPresence(); } catch (x) { snack(x.message); }
 }
 
@@ -357,26 +489,27 @@ function seekAllTo(sec){
   const l = S.lobby, p = L.player;
   if (!l || !p || !p.ready) return snack("Сначала запустите видео");
   if (!canControl(l)) return snack(`Перематывать может только создатель — ${prof(l.host).nick}`);
-  L.ignoreSeek = true; p.currentTime = sec; pushMyState("seek", { pos: sec }); snack(`Перемотка на ${fmt(sec)}`, "ok");
+  L.ignoreSeek = true; p.currentTime = sec; pushMyState("seek", { pos: sec });
 }
 
-/* ================= лобби, плееры (включая сайты целиком) и чат ================= */
+/* ================= лобби, плееры и чат ================= */
 const srcKeyOf = v => !v ? "none" : v.kind + "|" + (v.url || v.key || v.fileName || "");
 
 function setPlayer(p){
-  if (L.player) { try { L.player.destroy(); } catch {} }
+  if (L.player) { saveMyProgress(); try { L.player.destroy(); } catch {} }
   L.player = p; L.focusOnly = true;
   L.ignorePlay = L.ignorePause = L.ignoreSeek = L.ignoreRate = false;
   if (!p) return;
   p.addEventListener("loadedmetadata", () => {
     const l = S.lobby;
     if (l && l.video && p.duration > 0 && !l.video.duration) B.setDuration(l.id, p.duration).catch(() => {});
-    applyState(true); sendMyPresence();
+    applyState(true); sendMyPresence(); maybeOfferResume();
   });
   p.addEventListener("play", () => { if (L.ignorePlay) { L.ignorePlay = false; return; } pushMyState("play", { playing: true }); });
   p.addEventListener("pause", () => { if (L.ignorePause) { L.ignorePause = false; return; } if (!p.ended) pushMyState("pause", { playing: false }); });
   p.addEventListener("seeked", () => { if (L.ignoreSeek) { L.ignoreSeek = false; return; } pushMyState("seek", { pos: p.currentTime }); });
   p.addEventListener("ratechange", () => { if (L.ignoreRate) { L.ignoreRate = false; return; } pushMyState("rate", { rate: p.rate }); });
+  p.addEventListener("fs-exit", () => { L.fullscreen = false; syncFullscreenClass(); });
   p.addEventListener("novideo", () => showPill("На странице пока не видно видео — нажмите на плеер на сайте, и Kinnect подхватит синхронизацию."));
   p.addEventListener("error", e => showPlayerError(e.detail));
 }
@@ -385,16 +518,25 @@ function closeBrowser(){ if (!L.browser) return; const b = L.browser; L.browser 
 function closePicker(){ const p = $("#pickerPop"); if (p) { p.hidden = true; p.replaceChildren(); } L.pickerOpen = false; }
 
 function closeLobbyRuntime(){
+  saveMyProgress();
+  if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
   if (L.browser) { const b = L.browser; L.browser = null; b.engine.destroy(); b.view.remove(); }
   closeReactionPop(); closePicker();
   clearInterval(L.presenceTimer); L.presenceTimer = 0;
   clearInterval(L.driftTimer); L.driftTimer = 0;
   clearInterval(L.uiTimer); L.uiTimer = 0;
-  if (S.lobbyId) B.clearPresence(S.lobbyId);
+  clearInterval(L.progTimer); L.progTimer = 0;
+  // BUG-07: освобождаем все временные blob: URL файлов этого лобби
+  if (S.lobbyId) {
+    const prefix = S.lobbyId + "|";
+    for (const [k, v] of S.localFiles) if (k.startsWith(prefix)) { URL.revokeObjectURL(v.url); S.localFiles.delete(k); }
+    B.clearPresence(S.lobbyId);
+  }
   L.unsubs.forEach(f => f()); L.unsubs = [];
   setPlayer(null);
   L.mounted = false; L.srcKey = null; L.videoEl = null; L.peers = []; L.messages = [];
-  L.unread = 0; L.lastMsgCount = 0; L.replyTo = null; L.editingMsg = null; L.lastRev = "";
+  L.fullscreen = false; L.chatHidden = false; L.resumeShownFor = ""; L.unread = 0; L.lastMsgId = "";
+  L.replyTo = null; L.editingMsg = null; L.lastRev = "";
   S.lobby = null; S.lobbyId = null;
 }
 
@@ -402,6 +544,9 @@ function sendMyPresence(){
   if (!S.lobbyId || !S.lobby || !S.lobby.memberIds.includes(S.user.uid)) return;
   const p = L.player;
   B.setPresence(S.lobbyId, { t: p && p.ready ? p.currentTime : 0, playing: !!(p && p.ready && !p.paused), buf: !!(p && p.buffering), away: document.hidden });
+  if (B.serverNow() - (S.lobby.activeAt || 0) > B.LOBBY_TOUCH_MS && Date.now() - L.touchedAt > 60000) {
+    L.touchedAt = Date.now(); B.touchLobby(S.lobbyId);
+  }
 }
 
 function openLobby(id){
@@ -420,14 +565,21 @@ function startLobbyStreams(id){
   L.unsubs.push(
     B.watchPresence(id, async peers => { L.peers = peers; await warmProfiles(peers.map(p => p.userId)); if (S.view === "lobby" && L.mounted) renderSide(); }),
     B.watchMessages(id, async msgs => {
-      if (L.lastMsgCount && msgs.length > L.lastMsgCount && L.sideTab !== "chat") L.unread += msgs.length - L.lastMsgCount;
-      L.lastMsgCount = msgs.length; L.messages = msgs;
+      const prevLast = L.lastMsgId;
+      const last = msgs[msgs.length - 1];
+      if (prevLast && last && last.id !== prevLast) {
+        if (L.sideTab !== "chat") L.unread++;
+        if (last.by !== S.user.uid) pushFsToast(prof(last.by).nick, last.kind === "sticker" ? stickerText(last.text) : last.text);
+      }
+      L.lastMsgId = last ? last.id : "";
+      L.messages = msgs;
       await warmProfiles(msgs.flatMap(m => [m.by, m.replyTo && m.replyTo.by, ...Object.keys(m.r || {})]).filter(Boolean));
       if (S.view === "lobby" && L.mounted) renderSide();
     }),
   );
   sendMyPresence();
   L.presenceTimer = setInterval(sendMyPresence, 30000);
+  L.progTimer = setInterval(saveMyProgress, 15000);
   L.driftTimer = setInterval(() => {
     const l = S.lobby, p = L.player;
     if (!l || !l.state || !p || !p.ready || L.seekingUi) return;
@@ -460,10 +612,13 @@ function mountLobby(){
     const p = L.player; if (!p || !p.ready) return;
     const rate = Number(rateSel.value); if (p instanceof FilePlayer) L.ignoreRate = true; p.rate = rate; pushMyState("rate", { rate });
   } }, RATES.map(r => el("option", { value: String(r), text: r + "×", selected: r === 1 })));
-  const resyncBtn = el("button", { type: "button", class: "btn soft sm", text: "⟳ Синхр.", onclick: () => { applyState(true); snack("Время выровнено", "ok"); } });
+  const resyncBtn = el("button", { type: "button", class: "btn soft sm", text: "⟳", title: "Синхронизировать время", onclick: () => { applyState(true); snack("Время выровнено", "ok"); } });
+  const fsBtn = el("button", { type: "button", class: "btn soft sm", id: "fsBtn", text: "⛶ Весь экран", onclick: toggleFullscreen });
+  const fsChatBtn = el("button", { type: "button", class: "btn soft sm", id: "fsChatBtn", hidden: true, text: "💬 Чат", onclick: () => { L.chatHidden = !L.chatHidden; syncFullscreenClass(); } });
+  const keysBtn = el("button", { type: "button", class: "btn ghost sm", title: "Горячие клавиши (?)", text: "⌨", onclick: openShortcutsModal });
 
   const syncBar = el("div", { class: "sync-bar", id: "syncBar" },
-    el("div", { class: "sync-controls" }, playBtn, el("div", { class: "seek-wrap" }, seek, el("span", { class: "time-txt", id: "timeTxt", text: "0:00 / 0:00" })), rateSel, resyncBtn),
+    el("div", { class: "sync-controls" }, playBtn, el("div", { class: "seek-wrap" }, seek, el("span", { class: "time-txt", id: "timeTxt", text: "0:00 / 0:00" })), rateSel, resyncBtn, fsBtn, fsChatBtn, keysBtn),
     el("div", { class: "sync-status", id: "syncStatus" }));
 
   const sideTabs = el("div", { class: "seg", id: "sideTabs" });
@@ -485,12 +640,14 @@ function mountLobby(){
     chatInput, el("button", { type: "submit", class: "btn primary sm", text: "➤" }));
   const pickerPop = el("div", { class: "picker-pop", id: "pickerPop", hidden: true });
 
-  $("#app").replaceChildren(el("div", { class: "shell" },
+  $("#app").replaceChildren(el("div", { class: "shell", id: "lobbyShell" },
     el("header", { class: "lobby-head", id: "lobbyHead" }),
     el("main", { class: "lobby-body" },
       el("div", { class: "stage-col" },
         el("section", { class: "stage", id: "stage" }, videoEl, el("div", { id: "embed", hidden: true }),
-          el("div", { class: "pill", id: "pill", hidden: true }), el("div", { class: "stage-over", id: "over" })),
+          el("div", { class: "pill", id: "pill", hidden: true }),
+          el("div", { class: "fs-toasts", id: "fsToasts" }),
+          el("div", { class: "stage-over", id: "over" })),
         syncBar, el("div", { class: "video-bar", id: "videoBar" })),
       el("aside", { class: "side-panel", id: "sidePanel" }, sideTabs, sideScroll, chatBanner, chatForm, pickerPop))));
 }
@@ -552,6 +709,8 @@ function renderSide(){
   }
 
   form.hidden = false; renderChatBanner();
+  // BUG-01: автопрокрутка вниз только если пользователь уже был у нижнего края ленты
+  const nearBottom = scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 80;
   const me = S.user.uid, maxDur = (L.player && L.player.duration) || (l.video && l.video.duration) || 0, nicks = (l.memberIds || []).map(id => prof(id).nick);
   if (!L.messages.length) return scroll.replaceChildren(el("div", { class: "empty", style: "margin:auto 0" }, el("p", { text: "Чат пуст. Напишите сообщение, стикер или таймкод 12:34." })));
 
@@ -579,7 +738,7 @@ function renderSide(){
         el("div", { class: "msg-meta" }, el("b", { text: author.nick }), m.vt ? el("button", { type: "button", class: "tc", "data-tc": String(m.vt), text: fmt(m.vt) }) : null, el("span", { text: timeStr + (m.editedAt ? " · изм." : "") })),
         content, reacts));
   }));
-  scroll.scrollTop = scroll.scrollHeight;
+  if (nearBottom) scroll.scrollTop = scroll.scrollHeight;
 }
 
 function paintSyncUi(){
@@ -697,23 +856,17 @@ function updateSource(l){
         canBrowse() ? el("button", { class: "btn soft", onclick: () => openBrowser(), text: "🌐 Найти в браузере" }) : null) : null);
   }
   const key = srcKeyOf(v);
-  const start = make => { setPlayer(null); embed.replaceChildren(); L.srcKey = key; L.lastRev = l.state && l.state.rev; setPlayer(make()); over.hidden = true; renderVideoBar(l); };
+  const start = make => { setPlayer(null); embed.replaceChildren(); L.srcKey = key; L.resumeShownFor = ""; L.lastRev = l.state && l.state.rev; setPlayer(make()); over.hidden = true; renderVideoBar(l); };
 
-  // Режим «сайт целиком / только плеер» (Android WebView, Electron <webview>, браузер через Cloudflare Proxy)
   if (v.kind === "web") {
     if (L.srcKey === key) return;
     let host = ""; try { host = new URL(v.url).hostname; } catch {}
-    if (nativeSiteSupported()) {
-      embed.hidden = false;
-      embed.replaceChildren(el("div", { class: "web-wait" }, el("b", { text: host || "Загружаем сайт…" })));
-      start(() => new SitePlayer($("#stage"), v.url));
-      return;
-    }
+    if (nativeSiteSupported()) { embed.hidden = false; embed.replaceChildren(el("div", { class: "web-wait" }, el("b", { text: host || "Загружаем сайт…" }))); start(() => new SitePlayer($("#stage"), v.url)); return; }
     if (desktopSiteSupported()) { embed.hidden = false; start(() => new DesktopSitePlayer(embed, v.url)); return; }
     if (proxyReady()) { embed.hidden = false; start(() => new ProxySitePlayer(embed, v.url, proxyBase)); return; }
     setPlayer(null); embed.replaceChildren(); embed.hidden = true; L.srcKey = key;
     return showOver(el("div", { class: "stage-icon", text: "🌐" }), el("h2", { text: "Сайт открывается через прокси или приложение" }),
-      el("p", { text: `Укажите адрес Cloudflare Worker в public/proxy-config.js либо откройте Kinnect на Android / компьютере.` }),
+      el("p", { text: "Укажите адрес Cloudflare Worker в public/proxy-config.js либо откройте Kinnect на Android / компьютере." }),
       el("a", { class: "btn primary", href: v.url, target: "_blank", rel: "noopener", text: "Открыть сайт отдельно" }));
   }
 
@@ -784,11 +937,7 @@ function openVideoDialog(pre){
     const info = parseLink(val);
     if (!info) { detect.textContent = "Это не похоже на ссылку."; return; }
     if (!webTouched) webMode.checked = !!(info.guess || info.provider === "unsupported");
-    if (webMode.checked) {
-      let host = ""; try { host = new URL(val).hostname; } catch {}
-      detect.className = "detect ok"; detect.textContent = `🌐 Сайт ${host} откроется целиком в режиме «только плеер»`;
-      return;
-    }
+    if (webMode.checked) { let host = ""; try { host = new URL(val).hostname; } catch {} detect.className = "detect ok"; detect.textContent = `🌐 Сайт ${host} откроется целиком в режиме «только плеер»`; return; }
     if (info.provider === "unsupported") { detect.textContent = `${info.label}: ${info.why}`; return; }
     detect.className = "detect ok"; detect.textContent = "✓ Распознано: " + info.label;
   }
@@ -799,8 +948,7 @@ function openVideoDialog(pre){
     const title = titleIn.value.trim(); if (!title) throw new Error("Укажите название видео.");
     let info;
     if (mode === "link") {
-      const li = parseLink(linkIn.value);
-      if (!li) throw new Error("Вставьте корректную ссылку.");
+      const li = parseLink(linkIn.value); if (!li) throw new Error("Вставьте корректную ссылку.");
       if (!webMode.checked && li.provider === "unsupported") throw new Error("Вставьте ссылку на видео или включите «Открыть сайт целиком».");
       info = { title: title.slice(0, 80), episode: epIn.value.trim().slice(0, 30), kind: webMode.checked ? "web" : "link", url: linkIn.value.trim().slice(0, 2000), fileName: "", size: 0, duration: 0, by: S.user.uid };
     } else {
@@ -920,7 +1068,8 @@ function openChangePassword(){
 
 function openDelete(){
   const pw = pwField("Пароль", "current-password");
-  modal("Удалить аккаунт?", [el("p", { class: "muted", text: "Профиль и все ваши данные удалятся навсегда. Это нельзя отменить." }), field("Введите пароль для подтверждения", pw.node)], "Удалить навсегда", async () => {
-    await B.deleteAccount(pw.input.value); snack("Аккаунт удалён");
+  modal("Удалить аккаунт?", [el("p", { class: "muted", text: "Ваш профиль, созданные лобби, заявки в друзья и история прогресса удалятся навсегда. Это нельзя отменить." }),
+    field("Введите пароль для подтверждения", pw.node)], "Удалить навсегда", async () => {
+    await B.deleteAccount(pw.input.value); snack("Аккаунт и все данные удалены");
   }, true);
 }
